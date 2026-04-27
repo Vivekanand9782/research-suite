@@ -7,10 +7,9 @@ sys.path.append(os.path.join(os.path.dirname(__file__), 'src'))
 
 import enricher
 import parser as paper_parser
-import summarizer
 
 def main():
-    cli_parser = argparse.ArgumentParser(description="Paper Agent: Automate Bibliography Parsing, Downloading, and Summarization")
+    cli_parser = argparse.ArgumentParser(description="Paper Agent: Automate Bibliography Parsing and Downloading")
     subparsers = cli_parser.add_subparsers(dest="command", help="Available commands")
 
     # Enrich Command
@@ -25,10 +24,6 @@ def main():
     download_parser.add_argument("--output-dir", help="Output directory for downloaded PDFs", default="pdfs")
     download_parser.add_argument("--workers", type=int, help="Number of parallel download workers", default=5)
 
-    # Summarize Command
-    sum_parser = subparsers.add_parser("summarize", help="Extract text and summarize PDFs")
-    sum_parser.add_argument("--limit", type=int, default=1, help="Number of papers to summarize")
-
     args = cli_parser.parse_args()
 
     if args.command == "enrich":
@@ -36,9 +31,6 @@ def main():
 
     elif args.command == "download":
         paper_parser.run_download(args.file, args.output_dir, max_workers=args.workers)
-
-    elif args.command == "summarize":
-        summarizer.main()
 
     else:
         cli_parser.print_help()
