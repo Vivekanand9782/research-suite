@@ -1,16 +1,19 @@
-# Python
+# Ignore everything by default
+*
+
+# Allow directories (so git can look inside them for python files)
+!*/
+
+# Allow Python source files
+!*.py
+
+# Allow the gitignore file itself
+!.gitignore
+
+# Allow README if you create one
+!README.md
+
+# Specific exclusions (even if they are .py, though unlikely here)
 __pycache__/
-*.py[cod]
-*$py.class
 .venv/
-env/
-venv/
-ENV/
-
-# OS files
-.DS_Store
-Thumbs.db
-
-# Project specific
-tmp_*.pdf
-*.log
+node_modules/

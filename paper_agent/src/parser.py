@@ -416,7 +416,7 @@ def _download_from_url_candidates(url_candidates, output_path, source_name, time
         ok, _ = _download_with_headers(candidate, output_path, source_name, timeout=timeout)
         if ok:
             return True, source_name
-        ok, src = _download_with_playwright(candidate, output_path, source_name, timeout=timeout * 1000)
+        ok, src = _download_with_playwright(candidate, output_path, source_name, timeout=timeout * 1000, headed_fallback=False)
         if ok:
             return True, src
         ok, src = _download_with_scraperapi(candidate, output_path, source_name, timeout=max(60, timeout))
