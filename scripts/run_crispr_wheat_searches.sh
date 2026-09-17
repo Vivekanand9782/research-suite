@@ -25,15 +25,21 @@
 set -o pipefail
 
 ROOT="${ANTIGRAVITY_ROOT:-/Users/vivekanandsirohi/Desktop/antigravity}"
-MAIN="$ROOT/paper_agent/src/main.py"
-DNS_GUARD="$ROOT/paper_agent/scripts/check_provider_dns.py"
+PAPER_AGENT_ROOT="$ROOT"
+if [[ -f "$ROOT/paper-downloader/src/main.py" ]]; then
+  PAPER_AGENT_ROOT="$ROOT/paper-downloader"
+elif [[ -f "$ROOT/paper_agent/src/main.py" ]]; then
+  PAPER_AGENT_ROOT="$ROOT/paper_agent"
+fi
+MAIN="$PAPER_AGENT_ROOT/src/main.py"
+DNS_GUARD="$PAPER_AGENT_ROOT/scripts/check_provider_dns.py"
 PYTHON_BIN="${PAPER_AGENT_PYTHON:-$ROOT/.venv/bin/python3}"
 if [[ ! -x "$PYTHON_BIN" ]]; then
   PYTHON_BIN="$(command -v python3 2>/dev/null || true)"
 fi
-OUT_ROOT="${OUT_ROOT:-$ROOT/paper_agent/pipeline_output/crispr_wheat}"
+OUT_ROOT="${OUT_ROOT:-$PAPER_AGENT_ROOT/pipeline_output/crispr_wheat}"
 PDF_DIR="${PDF_DIR:-$ROOT/data}"
-LOCK_DIR="${LOCK_DIR:-$ROOT/paper_agent/pipeline_output/.six_key_discovery.lock}"
+LOCK_DIR="${LOCK_DIR:-$PAPER_AGENT_ROOT/pipeline_output/.six_key_discovery.lock}"
 ONLY="${ONLY:-}"
 FORCE="${FORCE:-0}"
 ALLOW_CONCURRENT="${ALLOW_CONCURRENT:-0}"
@@ -92,7 +98,7 @@ wait_for_provider_dns() {
 # writing into the same outputs. The lock is recovered only when its owner PID
 # no longer exists. ALLOW_CONCURRENT bypasses the process scan, not the lock.
 if [[ "$ALLOW_CONCURRENT" != "1" ]] && \
-   ps -axo command= | grep -q '[p]ython3 .*paper_agent/src/main.py scrape-hybrid'; then
+   ps -axo command= | grep -q '[p]ython3 .*src/main.py scrape-hybrid'; then
   printf '%s\n' 'Another Paper Agent scrape-hybrid process is active.' >&2
   printf '%s\n' 'Wait for it to finish before starting this batch.' >&2
   exit 3
@@ -173,7 +179,12 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
-for path in (root / "paper_agent" / ".env", root / ".env"):
+paper_agent_root = root
+if (root / "paper-downloader" / ".env").exists():
+    paper_agent_root = root / "paper-downloader"
+elif (root / "paper_agent" / ".env").exists():
+    paper_agent_root = root / "paper_agent"
+for path in (paper_agent_root / ".env", root / ".env"):
     if not path.exists():
         continue
     for raw in path.read_text(encoding="utf-8").splitlines():

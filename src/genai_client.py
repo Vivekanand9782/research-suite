@@ -92,6 +92,17 @@ _MODEL_CONTEXT_WINDOWS = (
         "Qwen3.6-35B-A3B": 131072,
     }
 )
+
+
+def _model_output_limit(model_name: str) -> int:
+    limit = _MODEL_OUTPUT_LIMITS.get(model_name)
+    if limit is not None:
+        return int(limit)
+    if llm_config is not None and hasattr(llm_config, "get_max_output_tokens"):
+        return int(llm_config.get_max_output_tokens(model_name))
+    return int(getattr(config, "GENERAL_COMPUTE_MAX_OUTPUT_TOKENS", 8192))
+
+
 # HCN SEC per-key token budget: 186K TPM, 470 RPM, 9.3K RPD per key.
 _TPM_WINDOW_SECONDS = 60.0
 
@@ -826,7 +837,7 @@ def generate_content_with_retry(
     )
     requested_output_limit = int(params.get("max_tokens", configured_output_limit))
     params["max_tokens"] = min(
-        max(1, requested_output_limit), _MODEL_OUTPUT_LIMITS.get(model_name, llm_config.get_max_output_tokens(model_name))
+        max(1, requested_output_limit), _model_output_limit(model_name)
     )
 
     # MiniMax M2.x always reasons. Keep that reasoning out of response.text so
@@ -838,7 +849,7 @@ def generate_content_with_retry(
     if total_chars > int(getattr(config, "GENERAL_COMPUTE_CONTEXT_GUARD_CHARS", 320_000)):
         model_name = long_context_model
         params["max_tokens"] = min(
-            params["max_tokens"], _MODEL_OUTPUT_LIMITS.get(model_name, llm_config.get_max_output_tokens(model_name))
+            params["max_tokens"], _model_output_limit(model_name)
         )
 
     payload: dict[str, Any] = {
@@ -909,7 +920,7 @@ def generate_content_with_retry(
                     context_switched = True
                     payload["model"] = long_context_model
                     payload["max_tokens"] = min(
-                        payload["max_tokens"], _MODEL_OUTPUT_LIMITS.get(long_context_model, llm_config.get_max_output_tokens(long_context_model))
+                        payload["max_tokens"], _model_output_limit(long_context_model)
                     )
                     last_kind = "context limit"
                     continue

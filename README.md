@@ -267,13 +267,13 @@ Configuration is loaded from `/Users/vivekanandsirohi/Desktop/antigravity/.env`:
 
 ```env
 # General Compute API (gpt-oss-120b)
-GENERAL_COMPUTE_API_KEYS=gc_key1,gc_key2,gc_key3
+GENERAL_COMPUTE_API_KEYS=<comma-separated-general-compute-keys>
 GENERAL_COMPUTE_BASE_URL=https://api.generalcompute.com/v1
 GENERAL_COMPUTE_MODEL=gpt-oss-120b
 
 # TinyFish Free Search/Fetch API; Paper Agent rotates keys round-robin.
 TINYFISH_API_KEYS=tf_key1,tf_key2,tf_key3,tf_key4
-# TINYFISH_API_KEY=tf_key  # legacy single-key fallback
+# TINYFISH_API_KEY=<tinyfish-api-key>  # legacy single-key fallback
 
 # paper-search-mcp federated discovery
 # No key is required for the default sources. DEFAULT_EMAIL is bridged to
