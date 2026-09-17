@@ -5,8 +5,11 @@ import sys
 from pathlib import Path
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_SOURCE = REPO_ROOT / "paper_agent" / "src" / "config.py"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if (REPO_ROOT / "src" / "config.py").exists():
+    CONFIG_SOURCE = REPO_ROOT / "src" / "config.py"
+else:
+    CONFIG_SOURCE = REPO_ROOT / "paper_agent" / "src" / "config.py"
 
 
 def test_config_defaults_are_source_relative_and_tracing_is_opt_in(tmp_path):
@@ -113,9 +116,10 @@ assert os.environ['PAPER_SEARCH_MCP_SEMANTIC_SCHOLAR_API_KEY'] == 's2-one'
 
 
 def test_requirements_are_exactly_pinned():
-    requirements = (
-        REPO_ROOT / "paper_agent" / "requirements.txt"
-    ).read_text(encoding="utf-8").splitlines()
+    req_file = REPO_ROOT / "requirements.txt"
+    if not req_file.exists():
+        req_file = REPO_ROOT / "paper_agent" / "requirements.txt"
+    requirements = req_file.read_text(encoding="utf-8").splitlines()
     package_lines = [
         line.strip()
         for line in requirements
@@ -132,7 +136,10 @@ def test_requirements_are_exactly_pinned():
 
 
 def test_tracked_readme_uses_credential_placeholders():
-    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    readme_file = REPO_ROOT / "README.md"
+    if not readme_file.exists():
+        readme_file = REPO_ROOT / "paper_agent" / "README.md"
+    readme = readme_file.read_text(encoding="utf-8")
 
     assert "GENERAL_COMPUTE_API_KEYS=<comma-separated-general-compute-keys>" in readme
     assert "TINYFISH_API_KEY=<tinyfish-api-key>" in readme
