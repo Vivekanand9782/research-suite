@@ -1,19 +1,51 @@
-# Ignore everything by default
-*
-
-# Allow directories (so git can look inside them for python files)
-!*/
-
-# Allow Python source files
-!*.py
-
-# Allow the gitignore file itself
-!.gitignore
-
-# Allow README if you create one
-!README.md
-
-# Specific exclusions (even if they are .py, though unlikely here)
+# Byte-compiled / optimized / DLL files
 __pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Environments & dependencies
+.env
+.env.*
+!.env.example
+venv/
 .venv/
-node_modules/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Testing & coverage
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Operating System & IDEs
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local agent & editor metadata
+.kiro/
+.commandcode/
+.agents/
+graphify-out/
+
+# Research outputs, downloads, and sensitive binaries
+pipeline_output/
+generated_content/
+data/
+*.pdf
+*.xlsx
+*.lock
+.source_titles.xlsx.lock
+*.pid
+*.log
