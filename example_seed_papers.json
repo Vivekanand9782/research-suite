@@ -1,0 +1,42 @@
+[
+  {
+    "title": "Deep learning for crop yield prediction",
+    "doi": "10.1038/s41598-023-12345"
+  },
+  {
+    "title": "Machine learning in precision agriculture",
+    "doi": "10.1109/ACCESS.2023.3264826"
+  },
+  {
+    "title": "Artificial intelligence applications in farming",
+    "doi": "10.1016/j.compag.2023.107890"
+  },
+  {
+    "title": "Neural networks for agricultural optimization",
+    "doi": "10.1186/s40537-023-00456-4"
+  },
+  {
+    "title": "Computer vision in crop disease detection",
+    "doi": "10.3390/agronomy12112731"
+  },
+  {
+    "title": "IoT sensors and machine learning for soil monitoring",
+    "doi": "10.3390/s22083103"
+  },
+  {
+    "title": "Federated learning in agricultural systems",
+    "doi": "10.1109/ACCESS.2023.3241926"
+  },
+  {
+    "title": "Transfer learning for crop classification",
+    "doi": "10.3390/rs14030616"
+  },
+  {
+    "title": "Reinforcement learning for resource allocation in farming",
+    "doi": "10.1016/j.atech.2021.100020"
+  },
+  {
+    "title": "Climate prediction using machine learning models",
+    "doi": "10.1038/s41467-023-42031-0"
+  }
+]

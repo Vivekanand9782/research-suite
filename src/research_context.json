@@ -1,0 +1,210 @@
+{
+  "include_topics": [
+    "Lignin biosynthesis and cell wall recalcitrance",
+    "Genetic engineering of maize for bioethanol production",
+    "Lignocellulosic biomass modification",
+    "Metabolic engineering of yeast for consolidated bioprocessing",
+    "Transcription factors regulating phenylpropanoid pathways",
+    "Maize stalk mechanical strength and lodging resistance"
+  ],
+  "exclude_topics": [
+    "Biodiesel production from oilseeds or algae",
+    "Maize pest resistance and insect management",
+    "Grain-based food security and nutrition analysis",
+    "Economic logistics of fuel distribution"
+  ],
+  "core_entities": {
+    "crops": [
+      "Maize",
+      "Corn",
+      "Bahiagrass",
+      "Switchgrass",
+      "Poplar"
+    ],
+    "species": [
+      "Zea mays",
+      "Arabidopsis thaliana",
+      "Saccharomyces cerevisiae",
+      "Paspalum notatum"
+    ],
+    "traits": [
+      "Lignin content",
+      "S/G ratio",
+      "Stalk mechanical strength",
+      "Saccharification efficiency",
+      "Digestibility",
+      "Cellulose content"
+    ],
+    "interventions": [
+      "Knockout",
+      "Overexpression",
+      "Mu insertional mutagenesis",
+      "Metabolic engineering",
+      "Transcriptional activation",
+      "Genetic transformation"
+    ],
+    "assays": [
+      "Transcriptome analysis",
+      "Lignin analysis",
+      "Microstructure analysis",
+      "Phylogenetic analysis"
+    ],
+    "populations": [
+      "Inbred lines",
+      "Mutant collections"
+    ]
+  },
+  "positive_examples": [
+    {
+      "title": "Knockout of ZmNST2 promotes bioethanol production from corn stover",
+      "reason": "Directly addresses genetic modification of maize to improve bioethanol yields from lignocellulosic residues.",
+      "source": "corpus"
+    },
+    {
+      "title": "Identification and analysis of the mechanism of stem mechanical strength enhancement for maize inbred lines QY1",
+      "reason": "Investigates cell wall composition and lignin/cellulose balance in maize stalks.",
+      "source": "corpus"
+    },
+    {
+      "title": "The maize ZmMYB42 represses the phenylpropanoid pathway and affects the cell wall structure, composition and degradability in Arabidopsis thaliana",
+      "reason": "Focuses on the molecular regulation of lignin biosynthesis using maize genes.",
+      "source": "corpus"
+    },
+    {
+      "title": "Spatio-temporal modification of lignin biosynthesis in plants: A promising strategy for lignocellulose improvement and lignin valorization",
+      "reason": "Provides a comprehensive overview of engineering lignin for biomass improvement.",
+      "source": "corpus"
+    }
+  ],
+  "negative_examples": [
+    {
+      "title": "Optimizing transesterification parameters for biodiesel production from microalgae",
+      "reason": "Focuses on biodiesel and algal feedstocks rather than lignocellulosic bioethanol from terrestrial plants.",
+      "source": "llm_generated"
+    },
+    {
+      "title": "Genome-wide association study of drought tolerance and root architecture in Zea mays",
+      "reason": "While focusing on maize, the trait (drought/roots) is irrelevant to cell wall composition or biofuel utility.",
+      "source": "llm_generated"
+    },
+    {
+      "title": "Impact of herbicide application on the soil microbial communities in corn fields",
+      "reason": "Deals with agronomy and ecology rather than genetic modification of the plant biomass itself.",
+      "source": "llm_generated"
+    },
+    {
+      "title": "Clinical trials of maize-derived antioxidants for human cardiovascular health",
+      "reason": "Focuses on human nutrition and medicine rather than industrial bioenergy applications.",
+      "source": "llm_generated"
+    }
+  ],
+  "must_keep_patterns": [
+    "(lignin OR cellulose OR hemicellulose) AND (maize OR corn OR Zea_mays)",
+    "(bioethanol OR saccharification OR fermentation) AND (lignocellulose OR biomass)",
+    "(ZmMYB* OR ZmNST* OR CCR* OR CAD OR COMT) AND (lignin OR cell wall)",
+    "(genetic modification OR CRISPR OR overexpression OR knockout) AND (cell wall OR recalcitrance)"
+  ],
+  "must_reject_patterns": [
+    "biodiesel OR transesterification OR lipid",
+    "human medical OR clinical OR patient",
+    "pest resistance OR insecticide OR herbicide tolerance",
+    "marine OR algae OR kelp"
+  ],
+  "weighted_keywords": {
+    "inclusion": {
+      "lignin": 10.0,
+      "maize": 10.0,
+      "bioethanol": 9.0,
+      "saccharification": 9.0,
+      "Zea mays": 9.0,
+      "cell wall": 8.0,
+      "lignocellulose": 8.0,
+      "phenylpropanoid": 7.0,
+      "stover": 7.0,
+      "digestibility": 7.0,
+      "transcription factor": 6.0,
+      "cellulose": 6.0,
+      "recalcitrance": 8.0
+    },
+    "exclusion": [
+      "biodiesel",
+      "algal",
+      "insect",
+      "drought",
+      "medical"
+    ]
+  },
+  "thresholds": {
+    "keep": 0.5177212691301858,
+    "reject": 0.2847466980216022
+  },
+  "notes_from_manual_review": [],
+  "corpus_size": 172,
+  "sample_size": 14,
+  "sampling_strategy": "cluster_diverse",
+  "cluster_info": [
+    {
+      "cluster_id": 0,
+      "size": 23,
+      "exemplars": [
+        "Lignocellulosic biofuels\u2013challenges and potentials",
+        "Lignocellulosic biofuels\u2013challenges and potentials"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 1,
+      "size": 27,
+      "exemplars": [
+        "Metabolic engineering of Saccharomyces cerevisiae for consolidate bioprocessing ",
+        "Enzyme-mimetic nanomaterials trigger transcriptional activation of xylose-utiliz"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 2,
+      "size": 31,
+      "exemplars": [
+        "The maize ZmMYB42 represses the phenylpropanoid pathway and affects the cell wal",
+        "Identification and analysis of the mechanism of stem mechanical strength enhance"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 3,
+      "size": 13,
+      "exemplars": [
+        "The expression of lignin biosynthesis genes during plant development and effects",
+        "And Global Gene Expression"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 4,
+      "size": 26,
+      "exemplars": [
+        "Knockout of ZmNST2 promotes bioethanol production from corn stover",
+        "Enabling technologies for utilization of maize as a bioenergy feedstock"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 5,
+      "size": 24,
+      "exemplars": [
+        "A comprehensive review on genetic modification of plant cell wall for improved s",
+        "Genetic modifications of plant cell walls to increase biomass and bioethanol pro"
+      ],
+      "strategy": "kmeans"
+    },
+    {
+      "cluster_id": 6,
+      "size": 28,
+      "exemplars": [
+        "Spatio-temporal modification of lignin biosynthesis in plants: A promising strat",
+        "MODIFICATION OF LIGNIN CONTENT IN MAIZE USING GENETIC TRANSFORMATION"
+      ],
+      "strategy": "kmeans"
+    }
+  ]
+}

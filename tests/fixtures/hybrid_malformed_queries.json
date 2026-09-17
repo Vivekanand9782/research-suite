@@ -1,0 +1,46 @@
+[
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/02_clonal_genetic_constraints/.checkpoints/queries.json",
+    "invalid_query": "Spans multiple biological challenges (heterozygosity, polyploidy, aneuploidy)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/04_protoplast_regeneration/.checkpoints/queries.json",
+    "invalid_query": "Multiple species**: 9 different crops (potato, cassava, banana, sweet potato, sugarcane, citrus,"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/08_nanocarrier_delivery/.checkpoints/queries.json",
+    "invalid_query": "Multiple distinct nanoparticle delivery systems (7+ categories)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/12_polyploid_multiplex_editing/.checkpoints/queries.json",
+    "invalid_query": "Several advanced CRISPR technologies (multiplexing, high-fidelity, expanded PAM)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/14_potato/.checkpoints/queries.json",
+    "invalid_query": "14 queries"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/16_banana_plantain/.checkpoints/queries.json",
+    "invalid_query": "Multiple cultivar types with different genomic backgrounds"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/17_sweet_potato/.checkpoints/queries.json",
+    "invalid_query": "Technical hurdles (protoplast regeneration, chimerism avoidance)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/18_sugarcane/.checkpoints/queries.json",
+    "invalid_query": "Methodological aspects (multiplexing, genotyping, regeneration)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/19_citrus/.checkpoints/queries.json",
+    "invalid_query": "Cross-cutting concerns (transgene-free status, auditing methods)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/21_verification_offtarget_auditing/.checkpoints/queries.json",
+    "invalid_query": "Various genetic elements to detect (Cas, guide RNA, markers, vector backbones)"
+  },
+  {
+    "checkpoint": "pipeline_output/vpc_transgene_free/22_global_regulation/.checkpoints/queries.json",
+    "invalid_query": "Multiple regulatory frameworks across 10+ regions/countries"
+  }
+]
