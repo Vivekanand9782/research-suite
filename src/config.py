@@ -67,13 +67,6 @@ GENERAL_COMPUTE_LONG_CONTEXT_MODEL = (
     )
 )
 
-HCN_SEC_MODEL = GENERAL_COMPUTE_MODEL
-OPENROUTER_MODEL = GENERAL_COMPUTE_MODEL  # backward compat
-OPENAI_MODEL = GENERAL_COMPUTE_MODEL       # backward compat
-GEMINI_MODEL = GENERAL_COMPUTE_MODEL       # backward compat
-AEROLINK_MODEL = GENERAL_COMPUTE_MODEL     # backward compat
-BLUESMINDS_MODEL = GENERAL_COMPUTE_MODEL   # backward compat
-
 AI_MODEL = GENERAL_COMPUTE_MODEL
 # Model used for paper relevance filtering/ranking (separate from the general chat model)
 FILTERING_MODEL = (
@@ -81,7 +74,6 @@ FILTERING_MODEL = (
     if llm_config is not None
     else (os.environ.get("PAPER_AGENT_FILTERING_MODEL") or GENERAL_COMPUTE_MODEL)
 )
-YOLO_MODE = True
 SANDBOXED = True
 
 # --- API Politeness / Identity ---
@@ -113,7 +105,6 @@ _openalex_keys_raw        = os.environ.get("OPENALEX_API_KEYS", "") or os.enviro
 OPENALEX_API_KEYS         = [k.strip() for k in _openalex_keys_raw.split(",") if k.strip()]
 OPENALEX_API_KEY          = OPENALEX_API_KEYS[0] if OPENALEX_API_KEYS else ""
 NCBI_API_KEY              = os.environ.get("NCBI_API_KEY", "")
-ELSEVIER_API_KEY          = os.environ.get("ELSEVIER_API_KEY", "")
 SPRINGER_API_KEY          = os.environ.get("SPRINGER_API_KEY", "")
 CORE_API_KEY              = os.environ.get("CORE_API_KEY", "")
 # CORE_API_KEYS (comma-separated) for round-robin rotation across multiple keys.
@@ -231,7 +222,6 @@ HYBRID_INCITEFUL_MULTISEED = os.environ.get(
 
 # --- Performance Settings ---
 DEFAULT_WORKERS = 10
-DEFAULT_REC_LIMIT = 10
 
 # --- LLM transport tuning (ported from research-wiki, tuned for HCN SEC) ---
 # Bound transport attempts independently of higher-level ranking/repair passes.
@@ -275,9 +265,6 @@ GENERAL_COMPUTE_MAX_OUTPUT_TOKENS = min(
 GENERAL_COMPUTE_MAX_TPM_PER_KEY = max(
     1, int(os.environ.get("GENERAL_COMPUTE_MAX_TPM_PER_KEY", "186000"))
 )
-GENERAL_COMPUTE_MAX_RPM_PER_KEY = max(
-    1, int(os.environ.get("GENERAL_COMPUTE_MAX_RPM_PER_KEY", "470"))
-)
 # HCN SEC request-count budget per window across keys.
 GENERAL_COMPUTE_MAX_REQ_PER_WINDOW = max(
     1, int(os.environ.get("GENERAL_COMPUTE_MAX_REQ_PER_WINDOW", "9300"))
@@ -310,157 +297,3 @@ SOURCE_TITLES_WORKBOOK = Path(
         str(PAPER_AGENT_ROOT / "src" / "source_titles.xlsx"),
     )
 )
-
-_source_titles_set = None
-
-def _load_source_titles():
-    global _source_titles_set
-    if _source_titles_set is not None:
-        return _source_titles_set
-    _source_titles_set = set()
-    xlsx_path = SOURCE_TITLES_WORKBOOK
-    if xlsx_path.exists():
-        try:
-            import pandas as pd
-            import re
-            df = pd.read_excel(xlsx_path)
-            if "Title" in df.columns:
-                for t in df["Title"].dropna():
-                    clean_t = re.sub(r'[^a-z0-9]+', '', str(t).lower())
-                    if clean_t:
-                        _source_titles_set.add(clean_t)
-            print(f"[*] Loaded {len(_source_titles_set)} unique titles from source_titles.xlsx to avoid duplicate downloads.")
-        except Exception as e:
-            print(f"  [!] Error loading source_titles.xlsx: {e}")
-    return _source_titles_set
-
-_dir_pdf_cache = {}  # target_dir -> (mtime, [(filename, fn_lower, fn_words), ...])
-
-
-def _get_dir_pdf_entries(target_dir):
-    import os
-    import re
-    try:
-        mtime = os.path.getmtime(target_dir)
-    except OSError:
-        return []
-    cached = _dir_pdf_cache.get(target_dir)
-    if cached is not None and cached[0] == mtime:
-        return cached[1]
-    entries = []
-    try:
-        for filename in os.listdir(target_dir):
-            if filename.lower().endswith(".pdf"):
-                fn_lower = filename.lower()
-                fn_words = set(re.findall(r'[a-z0-9]+', fn_lower))
-                entries.append((filename, fn_lower, fn_words))
-    except OSError:
-        pass
-    _dir_pdf_cache[target_dir] = (mtime, entries)
-    return entries
-
-
-def check_existing_pdf(title, authors, year, pdf_dir=None):
-    """
-    Checks if a PDF for the given paper is already present in pdf_dir,
-    even if it was renamed (e.g. by a renamer script).
-    Also checks in SHARED_PDF_DIR if pdf_dir is different from SHARED_PDF_DIR.
-    Returns the absolute path of the existing file if found, otherwise None.
-    """
-    import os
-    import re
-
-    # Check against source_titles.xlsx first
-    try:
-        source_titles = _load_source_titles()
-        if source_titles:
-            clean_title = re.sub(r'[^a-z0-9]+', '', str(title or "").lower())
-            if clean_title in source_titles:
-                return "already_downloaded_in_source_titles_placeholder.pdf"
-    except Exception as e:
-        print(f"  [!] Exception checking source_titles.xlsx: {e}")
-
-
-    def scan_dir(target_dir):
-        if not os.path.exists(target_dir):
-            return None
-
-        # 1. Clean and normalize input metadata
-        # Clean title: remove non-alphanumeric, split into lowercase words
-        title_str = str(title or "").lower()
-        title_words = [w for w in re.findall(r'[a-z0-9]+', title_str) if len(w) > 2] # ignore very short words
-        # Remove common stop words to focus on content words
-        stopwords = {"and", "the", "for", "with", "from", "using", "through", "via", "under", "over", "between", "among", "about", "against", "into", "onto", "upon"}
-        title_keywords = {w for w in title_words if w not in stopwords}
-
-        # Extract first author surname
-        first_author_surname = ""
-        if isinstance(authors, list):
-            # Format in scraper: [{"name": "First Last"}, ...]
-            if authors and isinstance(authors[0], dict):
-                name = authors[0].get("name", "")
-                if name:
-                    first_author_surname = name.split()[-1].strip().lower()
-        elif isinstance(authors, str):
-            # Format in parser: "Butt, H.; Jiang, W." or "Butt, H, Jiang, W" or "H Butt, W Jiang"
-            first_author_part = authors.split(";")[0].split(",")[0].strip()
-            words = re.findall(r'[a-zA-Z]+', first_author_part)
-            if words:
-                if "," in first_author_part:
-                    first_author_surname = words[0].lower()
-                else:
-                    first_author_surname = words[-1].lower()
-
-        # Normalize year
-        year_str = str(year or "").strip()
-        year_match = re.search(r'\b(19|20)\d{2}\b', year_str)
-        year_clean = year_match.group() if year_match else ""
-
-        # If we don't have enough metadata to match safely, return None
-        if not title_keywords and not (first_author_surname and year_clean):
-            return None
-
-        # 2. Scan cached target_dir entries and find a match
-        entries = _get_dir_pdf_entries(target_dir)
-        for filename, fn_lower, fn_words in entries:
-            # Check Author Match
-            author_ok = False
-            if first_author_surname:
-                if first_author_surname in fn_lower:
-                    author_ok = True
-
-            # Check Year Match
-            year_ok = False
-            if year_clean:
-                if year_clean in fn_lower:
-                    year_ok = True
-
-            # Check Title Overlap
-            overlap = title_keywords.intersection(fn_words)
-
-            if author_ok and year_ok:
-                # If both Author and Year match, we just need a small verification of the title to avoid same-author-same-year papers
-                if not title_keywords or len(overlap) >= min(2, len(title_keywords)):
-                    return os.path.join(target_dir, filename)
-
-            if len(title_keywords) >= 3 and len(overlap) >= max(3, int(len(title_keywords) * 0.6)):
-                # Extremely strong title word overlap is sufficient even if author/year is slightly off
-                return os.path.join(target_dir, filename)
-
-        return None
-
-    # Determine paths to scan
-    dirs_to_check = []
-    if pdf_dir is not None:
-        dirs_to_check.append(pdf_dir)
-        if os.path.abspath(pdf_dir) != os.path.abspath(SHARED_PDF_DIR):
-            dirs_to_check.append(SHARED_PDF_DIR)
-    else:
-        dirs_to_check.append(SHARED_PDF_DIR)
-
-    for d in dirs_to_check:
-        found_path = scan_dir(d)
-        if found_path:
-            return found_path
-
-    return None
