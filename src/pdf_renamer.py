@@ -213,7 +213,7 @@ def main():
     if os.path.isfile(target_path):
         targets.append(target_path)
     elif os.path.isdir(target_path):
-        for root, dirs, files in os.walk(target_path):
+        for root, _, files in os.walk(target_path):
             for f in files:
                 if f.lower().endswith('.pdf'):
                     targets.append(os.path.join(root, f))
