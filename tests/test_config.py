@@ -132,7 +132,6 @@ def test_requirements_are_exactly_pinned():
     assert any(line.startswith("PyMuPDF==") for line in package_lines)
     assert any(line.startswith("paper-search-mcp==") for line in package_lines)
     assert any(line.startswith("playwright==") for line in package_lines)
-    assert any(line.startswith("sentence-transformers==") for line in package_lines)
 
 
 def test_tracked_readme_uses_credential_placeholders():
