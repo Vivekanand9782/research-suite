@@ -12,7 +12,7 @@ import threading
 import concurrent.futures
 from typing import List, Dict, Tuple
 from pathlib import Path
-from inciteful_api import IncitefulClient, fetch_recommendations, fetch_direct_citations
+from inciteful_api import fetch_recommendations, fetch_direct_citations
 import enricher
 import parser as paper_parser
 import title_ranker
@@ -34,7 +34,6 @@ class IncitefulDiscovery:
         self.num_related = num_related
         self.max_workers = max_workers
         self.include_citations = include_citations
-        self.inciteful = IncitefulClient()
 
     def _ai(self, prompt: str) -> str:
         """Call AI for analysis."""
@@ -42,67 +41,6 @@ class IncitefulDiscovery:
             model=config.AI_MODEL, contents=prompt, config=model_config
         )
         return response.text.strip()
-
-    def search_inciteful_for_seed(self, doi: str) -> List[Dict]:
-        """
-        Search Inciteful for papers related to a seed DOI.
-
-        Returns list of papers with: title, authors, doi, year, abstract
-        """
-        doi = normalize_doi(doi)
-        if not doi:
-            return []
-
-        try:
-            print(f"    [*] Searching Inciteful for DOI: {doi[:20]}...")
-            recs = fetch_recommendations([doi], limit_per_channel=self.num_related)
-
-            if not recs:
-                print(f"        Found 0 papers")
-                return []
-
-            # Format results
-            papers = []
-            for rec in recs:
-                papers.append({
-                    'title': rec.get('title', 'Unknown'),
-                    'authors': rec.get('authors', 'Unknown'),
-                    'doi': rec.get('doi', ''),
-                    'year': str(rec.get('year', '')),
-                    'abstract': rec.get('abstract', ''),
-                    'source_seed_doi': doi,  # Track which seed this came from
-                })
-
-            print(f"        Found {len(papers)} papers")
-            return papers
-
-        except Exception as e:
-            print(f"        Error: {e}")
-            return []
-
-    def fetch_direct_citations_for_seed(self, doi: str) -> List[Dict]:
-        """
-        Fetch direct references (papers the seed cites) for a seed DOI.
-
-        Returns list of papers with source_seed_doi tracking.
-        """
-        doi = normalize_doi(doi)
-        if not doi:
-            return []
-
-        try:
-            print(f"    [*] Fetching direct references for DOI: {doi[:20]}...")
-            references = fetch_direct_citations(doi)
-
-            # Add source_seed_doi tracking
-            for paper in references:
-                paper['source_seed_doi'] = doi
-
-            return references
-
-        except Exception as e:
-            print(f"        Error fetching direct references: {e}")
-            return []
 
     def deduplicate_papers(self, papers: List[Dict]) -> List[Dict]:
         """Deduplicate by canonical DOI/title and preserve richer metadata."""
