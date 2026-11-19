@@ -127,15 +127,6 @@ try:
 except ImportError:
     bibtexparser = None
 
-try:
-    import rispy
-except ImportError:
-    rispy = None
-
-try:
-    from unpywall import Unpywall
-except ImportError:
-    Unpywall = None
 
 # API Configurations (Loaded from config.py)
 OPENALEX_API_KEY = config.OPENALEX_API_KEY
@@ -312,11 +303,6 @@ def unified_doi_lookup(title, authors=None):
     return None, None
 
 # --- PDF Retrieval APIs ---
-
-def _clean_doi(doi_str):
-    """Return a canonical DOI or ``None`` for placeholders/invalid values."""
-    return normalize_doi(doi_str)
-
 
 def _valid_contact_email(value):
     return config.is_valid_contact_email(value)
@@ -1530,11 +1516,6 @@ def fetch_pdf_from_doi_direct(doi, output_path):
             return _doi_playwright_attempt(headless=False)
     return False, result
 
-def _get_openalex_locations(doi):
-    """Backward-compatible direct OA-PDF candidates for a DOI."""
-    return _openalex_pdf_candidates(_get_openalex_work(doi))
-
-
 def fetch_pdf_from_openalex(doi, output_path):
     """Try original OA locations, then the separately budgeted content cache."""
     work = _get_openalex_work(doi)
@@ -1810,18 +1791,6 @@ def fetch_pdf_from_core(doi, output_path):
         trusted_pdf_candidates=True,
     )
 
-def fetch_pdf_from_unpaywall(doi, output_path):
-    if not doi or doi == "N/A" or not Unpywall:
-        return False, None
-    try:
-        candidate = Unpywall.get_pdf_link(doi)
-    except Exception:
-        return False, None
-    return _download_from_url_candidates(
-        [candidate], output_path, "Unpaywall", timeout=45,
-        trusted_pdf_candidates=True,
-    )
-
 def fetch_pdf_from_unpaywall_api(doi, output_path):
     """Direct Unpaywall API call (no library dependency)."""
     if not doi or doi == "N/A" or not req_lib:
@@ -1864,7 +1833,7 @@ def fetch_pdf_from_unpaywall_api(doi, output_path):
 
 
 # ---------------------------------------------------------------------------
-# Shadow-library download tier (SciDB / Sci-Hub / SciNet / LibGen)
+# Shadow-library download tier (Sci-Hub)
 # ---------------------------------------------------------------------------
 # Always enabled.  Each resolver tries its own live-mirror list; mirrors are
 # verified HTTP-200 at configuration time and flagged for concurrency support.
@@ -1908,81 +1877,7 @@ def _get_latest_mirrors() -> dict[str, tuple[tuple[str, bool], ...]]:
     }
 
 
-def _mirror_still_alive(base_url: str, timeout: int = 8) -> bool:
-    """Quick HEAD check — returns True when the mirror responds HTTP 2xx/3xx."""
-    if not req_lib:
-        return True  # can't verify; assume alive if requests is missing
-    try:
-        resp = _get_session().head(
-            base_url,
-            timeout=_bounded_timeout(timeout),
-            allow_redirects=True,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; PaperAgent/1.0)"},
-        )
-        return int(resp.status_code) < 400
-    except Exception:
-        return False
-
-
-def _download_single(url: str, output_path: str, source_name: str,
-                     concurrent: bool, timeout: int) -> tuple[bool, str | None]:
-    """Download *url* to *output_path*, respecting the concurrency flag.
-
-    When ``concurrent`` is False we serialize through the existing
-    ``_download_with_headers`` pass only (no browser/escalation) to keep
-    load off fragile mirrors.
-    """
-    if concurrent:
-        ok, src = _download_from_url_candidates(
-            [url], output_path, source_name,
-            timeout=timeout, trusted_pdf_candidates=True,
-        )
-        return ok, src if ok else None
-    # Sequential: single direct-fetch attempt
-    ok, _src = _download_with_headers(
-        url, output_path, source_name, timeout=timeout,
-    )
-    return ok, source_name if ok else None
-
-
-def _try_mirrors(
-    doi: str,
-    output_path: str,
-    mirrors: tuple[tuple[str, bool], ...],
-    source_name: str,
-    url_builder,
-    timeout: int = 30,
-) -> tuple[bool, str | None]:
-    """Try each mirror in *mirrors* until one succeeds.
-
-    ``url_builder`` is a callable ``(base_url: str, doi: str) -> str`` that
-    produces the full download URL for a given mirror and DOI.
-    """
-    for base_url, supports_concurrency in mirrors:
-        _raise_if_cancelled()
-        if not _mirror_still_alive(base_url):
-            continue
-        download_url = url_builder(base_url, doi)
-        try:
-            ok, src = _download_single(
-                download_url, output_path, source_name,
-                supports_concurrency, timeout,
-            )
-            if ok:
-                return True, src or source_name
-        except Exception as exc:
-            _record_download_software_error(exc)
-            continue
-    return False, None
-
-
 # ── Sci-Hub ──────────────────────────────────────────────────────────────────
-
-def _build_scihub_url(base_url: str, doi: str) -> str:
-    if "bban.top" in base_url:
-        return f"{base_url}/{doi}.pdf"
-    return f"{base_url}/{urllib.parse.quote(doi, safe='')}"
-
 
 def _try_scihub(doi: str, output_path: str) -> tuple[bool, str | None]:
     """Attempt Sci-Hub mirrors with direct storage node fetch and HTML embed extraction."""
@@ -2046,191 +1941,6 @@ def _try_scihub(doi: str, output_path: str) -> tuple[bool, str | None]:
             pass
 
     return False, None
-
-
-# ── SciNet ───────────────────────────────────────────────────────────────────
-
-def _build_scinet_url(base_url: str, doi: str) -> str:
-    return f"{base_url}/{urllib.parse.quote(doi, safe='')}"
-
-
-def _try_scinet(doi: str, output_path: str) -> tuple[bool, str | None]:
-    """Attempt SciNet mirrors; sequential-only to avoid rate-limit bans."""
-    mirrors = _get_latest_mirrors().get("scinet", SCINET_MIRRORS)
-    return _try_mirrors(doi, output_path, mirrors, "SciNet",
-                        _build_scinet_url, timeout=45)
-
-
-# ── LibGen ───────────────────────────────────────────────────────────────────
-
-def _build_libgen_url(base_url: str, doi: str) -> str:
-    # LibGen scidb-style DOI lookup
-    return f"{base_url}/scidb/{urllib.parse.quote(doi, safe='')}"
-
-
-def _try_libgen(doi: str, output_path: str) -> tuple[bool, str | None]:
-    """Attempt LibGen mirrors; sequential due to fragile infrastructure."""
-    mirrors = (("https://libgen.li", False), ("https://libgen.rocks", False))
-    return _try_mirrors(doi, output_path, mirrors, "LibGen",
-                        _build_libgen_url, timeout=45)
-
-
-# ── Anna's Archive SciDB ─────────────────────────────────────────────────────
-
-# Pattern to extract a direct PDF URL from a SciDB page's HTML.
-_EMBED_SRC_RE = re.compile(
-    r'<embed[^>]+src=["\']([^"\']+\.pdf[^"\']*)["\']', re.IGNORECASE
-)
-_IFrame_SRC_RE = re.compile(
-    r'<iframe[^>]+src=["\']([^"\']+)["\']', re.IGNORECASE
-)
-_A_HREF_RE = re.compile(
-    r'href=["\']([^"\']+\.pdf(?:\?[^"\']*)?)["\']', re.IGNORECASE
-)
-_SCIDB_DOI_SLUG_RE = re.compile(r'/scidb/([^/?#]+)')
-
-
-def _extract_pdf_from_scidb_page(html_text: str, doi: str) -> str | None:
-    """Pull a direct PDF URL from a SciDB viewer page, or None."""
-    # Priority: <embed src>, then <iframe src>, then <a href=.pdf>
-    for pattern in (_EMBED_SRC_RE, _IFrame_SRC_RE, _A_HREF_RE):
-        m = pattern.search(html_text)
-        if m:
-            candidate = m.group(1)
-            # Resolve relative URLs
-            if candidate.startswith("//"):
-                candidate = "https:" + candidate
-            elif candidate.startswith("/"):
-                candidate = "https://annas-archive.gl" + candidate
-            # Skip obvious non-PDF escape hatches
-            if candidate.lower().endswith(".pdf") or "pdf" in candidate.lower():
-                return candidate
-    return None
-
-
-def _build_annas_url(base_url: str, doi: str) -> str:
-    return f"{base_url}/scidb/{urllib.parse.quote(doi, safe='')}"
-
-
-def _try_annas_archive(doi: str, output_path: str) -> tuple[bool, str | None]:
-    """Try SciDB DOI pages on Anna's Archive mirrors; concurrency-enabled.
-
-    Strategy:
-    1. HEAD-check the mirror root to skip dead instances fast.
-    2. GET the SciDB page for the DOI (plain HTTP).
-    3. If blocked by DDOS-Guard / bot challenge, fall back to Firecrawl
-       rendering which bypasses JavaScript challenges.
-    4. Extract the embedded PDF URL from the page HTML.
-    5. Download that PDF through the standard header + browser cascade.
-    6. If ``ANNAS_ARCHIVE_KEY`` is set, fall back to the fast-download API
-       (``/dyn/api/fast_download.json``) after the page-fetch path fails.
-    """
-    mirrors = _get_latest_mirrors().get("annas_archive", ANNAS_ARCHIVE_MIRRORS)
-
-    api_key = os.environ.get("ANNAS_ARCHIVE_KEY", "")
-    _FIRECRAWL_ENABLED_local = bool(
-        os.environ.get("FIRECRAWL_KEY_1") or os.environ.get("FIRECRAWL_KEY")
-    )
-
-    def _fetch_page(html_url: str) -> tuple[str | None, bool]:
-        """Return (html_text, used_firecrawl).  None html_text means failure."""
-        # Plain HTTP first
-        try:
-            resp = _get_session().get(
-                html_url,
-                timeout=_bounded_timeout(15),
-                headers={
-                    "User-Agent": (
-                        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                        "AppleWebKit/537.36 (KHTML, like Gecko) "
-                        "Chrome/124.0.0.0 Safari/537.36"
-                    ),
-                    "Accept": "text/html,application/xhtml+xml",
-                },
-                allow_redirects=True,
-            )
-            if resp.status_code == 200:
-                body = resp.text or ""
-                if not _is_bot_challenge(body):
-                    return body, False
-        except Exception:
-            pass
-        # Firecrawl fallback (renders JS / bypasses DDOS-Guard)
-        if _FIRECRAWL_ENABLED_local:
-            try:
-                fc_html, _fc_url = _fetch_landing_html_with_firecrawl(
-                    html_url, timeout=20
-                )
-                if fc_html and not _is_bot_challenge(fc_html):
-                    return fc_html, True
-            except Exception:
-                pass
-        return None, False
-
-    for base_url, supports_concurrency in mirrors:
-        _raise_if_cancelled()
-        if not _mirror_still_alive(base_url):
-            continue
-        scidb_url = _build_annas_url(base_url, doi)
-        _raise_if_cancelled()
-
-        html_text, _used_fc = _fetch_page(scidb_url)
-        if html_text is None:
-            continue
-
-        pdf_url = _extract_pdf_from_scidb_page(html_text, doi)
-
-        # Fast-download API fallback (requires key)
-        if not pdf_url and api_key:
-            m5 = _SCIDB_DOI_SLUG_RE.search(scidb_url)
-            if m5:
-                slug = m5.group(1)
-                try:
-                    api_resp = _get_session().get(
-                        f"{base_url}/dyn/md5/inline_info",
-                        params={"path": f"/scidb/{slug}"},
-                        timeout=_bounded_timeout(15),
-                        headers={"User-Agent": "Mozilla/5.0 (compatible; PaperAgent/1.0)"},
-                    )
-                    if api_resp.status_code == 200:
-                        data = api_resp.json() or {}
-                        md5_val = data.get("md5", "")
-                        if md5_val:
-                            dl_resp = _get_session().get(
-                                f"{base_url}/dyn/api/fast_download.json",
-                                params={"md5": md5_val},
-                                headers={
-                                    "User-Agent": "Mozilla/5.0 (compatible; PaperAgent/1.0)",
-                                    "Authorization": f"Bearer {api_key}",
-                                },
-                                timeout=_bounded_timeout(20),
-                            )
-                            if dl_resp.status_code == 200:
-                                dl_data = dl_resp.json() or {}
-                                pdf_url = dl_data.get("download_url", "").strip()
-                except Exception:
-                    pdf_url = None
-
-        if not pdf_url:
-            continue
-
-        # Validate the PDF candidate before download
-        if not req_lib:
-            continue
-        try:
-            safe_url = _validate_public_url(pdf_url)
-        except Exception:
-            continue
-        _raise_if_cancelled()
-        ok, src = _download_single(
-            safe_url, output_path, "AnnaArchive SciDB",
-            supports_concurrency, 30,
-        )
-        if ok:
-            return True, src or "AnnaArchive SciDB"
-
-    return False, None
-
 
 def fetch_pdf_from_mcp(doi, title, output_path):
     """Optional MCP URL resolver; off by default to avoid direct-provider repeats."""
