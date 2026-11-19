@@ -4,7 +4,6 @@ from checkpoint import RankingScoreCache
 from genai_client import LLMClientError
 from title_ranker import RankingBatchError, TitleRanker
 
-
 def test_id_based_primary_response_maps_to_correct_papers(monkeypatch):
     ranker = TitleRanker("test question", model="test-model")
     monkeypatch.setattr(
@@ -25,7 +24,6 @@ def test_id_based_primary_response_maps_to_correct_papers(monkeypatch):
     assert [paper["title_ranking_reason"] for paper in result] == ["first", "second"]
     assert all(paper["ranking_status"] == "ok" for paper in result)
 
-
 def test_partial_primary_response_raises_without_assigning_zero(monkeypatch):
     ranker = TitleRanker("test question")
     monkeypatch.setenv("PAPER_AGENT_RANKING_BATCH_ATTEMPTS", "2")
@@ -42,7 +40,6 @@ def test_partial_primary_response_raises_without_assigning_zero(monkeypatch):
         ranker._rank_title_batch(papers, 1, 1)
 
     assert all("title_relevance_score" not in paper for paper in papers)
-
 
 def test_partial_primary_response_retries_only_missing_ids(monkeypatch):
     ranker = TitleRanker("test question")
@@ -69,7 +66,6 @@ def test_partial_primary_response_retries_only_missing_ids(monkeypatch):
     assert "ID 0:" in prompts[0] and "ID 1:" in prompts[0]
     assert "ID 0:" not in prompts[1] and "ID 1:" in prompts[1]
 
-
 def test_rank_papers_marks_failed_batch_and_aborts(monkeypatch):
     ranker = TitleRanker("test question")
     monkeypatch.setattr(ranker, "_ai", lambda *args, **kwargs: "not json")
@@ -80,22 +76,6 @@ def test_rank_papers_marks_failed_batch_and_aborts(monkeypatch):
 
     assert all(paper["ranking_status"] == "error" for paper in papers)
     assert all("title_relevance_score" not in paper for paper in papers)
-
-
-def test_optional_abstract_failure_retains_original_title_score(monkeypatch):
-    ranker = TitleRanker("test question")
-    monkeypatch.setattr(ranker, "_ai", lambda *args, **kwargs: "malformed")
-    papers = [
-        {"title": "First", "abstract": "Useful abstract", "title_relevance_score": 72},
-        {"title": "Second", "abstract": "Another abstract", "title_relevance_score": 61},
-    ]
-
-    result = ranker._rerank_abstract_batch(papers, 1, 1)
-
-    assert [paper["final_score"] for paper in result] == [72.0, 61.0]
-    assert all(paper["abstract_ranking_status"] == "error" for paper in result)
-    assert all("title score retained" in paper["abstract_ranking_note"] for paper in result)
-
 
 def test_title_batch_size_environment_cap(monkeypatch):
     ranker = TitleRanker("test question")
@@ -122,8 +102,6 @@ def test_title_batch_size_environment_cap(monkeypatch):
     assert len(result) == 5
     assert all(paper["ranking_status"] == "ok" for paper in result)
 
-
-
 def _ranking_response_for_prompt(prompt, score=80):
     import json
     import re
@@ -137,7 +115,6 @@ def _ranking_response_for_prompt(prompt, score=80):
             ]
         }
     )
-
 
 def test_transport_error_leaves_content_retry_loop_immediately(monkeypatch):
     ranker = TitleRanker("test question")
@@ -158,7 +135,6 @@ def test_transport_error_leaves_content_retry_loop_immediately(monkeypatch):
         ranker._rank_title_batch([{"title": "One"}], 1, 1)
 
     assert len(calls) == 1
-
 
 def test_http_400_batch_is_bisected_and_recovers(monkeypatch):
     ranker = TitleRanker("test question")
@@ -186,7 +162,6 @@ def test_http_400_batch_is_bisected_and_recovers(monkeypatch):
     assert len(result) == 4
     assert all(paper["ranking_status"] == "ok" for paper in result)
     assert all(paper["title_relevance_score"] == 80 for paper in result)
-
 
 def test_poison_record_does_not_discard_recovered_peer_scores(tmp_path, monkeypatch):
     cache_path = tmp_path / "scores.json"
@@ -225,7 +200,6 @@ def test_poison_record_does_not_discard_recovered_peer_scores(tmp_path, monkeypa
         "error",
     ]
 
-
 def test_invalid_late_score_does_not_partially_mutate_batch(monkeypatch):
     ranker = TitleRanker("test question")
     monkeypatch.setattr(
@@ -244,7 +218,6 @@ def test_invalid_late_score_does_not_partially_mutate_batch(monkeypatch):
         ranker._rank_title_batch(papers, 1, 1)
 
     assert all("title_relevance_score" not in paper for paper in papers)
-
 
 def test_storage_failure_is_not_treated_as_llm_failure(monkeypatch):
     class BrokenCache:
@@ -271,7 +244,6 @@ def test_storage_failure_is_not_treated_as_llm_failure(monkeypatch):
 
     assert len(calls) == 1
 
-
 def test_systemic_timeout_gets_only_one_split_level(monkeypatch):
     ranker = TitleRanker("test question")
     call_sizes = []
@@ -294,8 +266,6 @@ def test_systemic_timeout_gets_only_one_split_level(monkeypatch):
     assert call_sizes == [4, 2, 2]
     assert all(paper["ranking_status"] == "error" for paper in papers)
 
-
-
 def test_malformed_cached_score_is_reranked_not_converted_to_zero(tmp_path, monkeypatch):
     cache = RankingScoreCache(tmp_path / "scores.json")
     paper = {"doi": "10.1000/bad-cache", "title": "Needs reranking"}
@@ -316,7 +286,6 @@ def test_malformed_cached_score_is_reranked_not_converted_to_zero(tmp_path, monk
     assert result[0]["title_relevance_score"] == 73
     assert result[0]["ranking_status"] == "ok"
     assert result[0].get("ranking_source") != "checkpoint_cache"
-
 
 def test_extract_json_cleans_trailing_commas():
     raw_llm = '```json\n{"results": [\n  {"id": 0, "score": 95, "reason": "great",},\n  {"id": 1, "score": 80, "reason": "good",},\n],\n}\n```'

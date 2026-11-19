@@ -24,13 +24,6 @@ import title_ranker
 class AstaTaskRouter:
     """ASTA-v0 strategy: Task Intent Classification and Pipeline Routing."""
 
-    TASK_TYPES = {
-        "scholar_qa": "Complex long-form scientific question answering requiring literature synthesis",
-        "table_digest": "Requests for comparative literature matrices, structured tables, or feature comparisons",
-        "paper_finder": "Paper search, discovery, and relevance ranking",
-        "code_audit": "Requests to reproduce, verify, or audit code/models from a paper",
-    }
-
     def __init__(self):
         pass
 

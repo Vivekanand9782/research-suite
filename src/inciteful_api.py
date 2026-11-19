@@ -10,9 +10,7 @@ same seed set are cheap. Concurrency is capped client-side.
 Public surface (used by recommender.py):
   - IncitefulClient.get_paper(id)
   - IncitefulClient.get_papers(ids, condensed=True)
-  - IncitefulClient.search_paper(title)
   - IncitefulClient.query_graph(ids, sql)        # multi-seed if len(ids) > 1
-  - IncitefulClient.connector(from_id, to_id, extend=True)
   - sanitize_keyword_query(s)                    # for title_search() inputs
   - fetch_recommendations(seed_dois, channels=("similar",), limit_per_channel=50,
                           min_year=None, keyword_filter=None)
@@ -357,13 +355,6 @@ class IncitefulClient:
             raise IncitefulRequestError("Inciteful paper batch was malformed")
         return out
 
-    def search_paper(self, query: str) -> List[dict]:
-        """GET /paper/search?q=… for title autosuggest."""
-        if not query:
-            return []
-        out = self._request("GET", "/paper/search", params=[("q", query)])
-        return out if isinstance(out, list) else []
-
     def query_graph(
         self, ids: List[str], sql: str, limit: Optional[int] = None
     ) -> List[dict]:
@@ -412,19 +403,6 @@ class IncitefulClient:
                 "Inciteful graph query returned malformed response data"
             )
         return out
-
-    def connector(
-        self, from_id: str, to_id: str, extend: bool = True,
-    ) -> Optional[dict]:
-        """GET /connector?from=&to=&extend=… → citation paths between two papers."""
-        if not from_id or not to_id:
-            return None
-        params = [
-            ("from", from_id),
-            ("to", to_id),
-            ("extend", "5" if extend else "0"),
-        ]
-        return self._request("GET", "/connector", params=params)
 
 
 class _BoundedCounter:
