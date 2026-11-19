@@ -16,8 +16,6 @@ keys.
 from __future__ import annotations
 
 import base64
-import hashlib
-import mimetypes
 import os
 import re
 import threading
@@ -495,9 +493,6 @@ class OpenAIResponseWrapper:
         return dict(self._usage)
 
 
-ResponseWrapper = OpenAIResponseWrapper
-
-
 def _initial_key_index() -> int:
     """Return a caller-supplied rotation offset or a randomized default."""
     raw_offset = os.environ.get("GENERAL_COMPUTE_KEY_OFFSET")
@@ -515,7 +510,6 @@ class RotatingOpenAIClient:
     def __init__(self, api_keys: Optional[list[str]] = None):
         self.api_keys = list(api_keys) if api_keys is not None else _configured_api_keys()
         self.keys = self.api_keys  # Compatibility with older diagnostics/tests.
-        self.clients = self.api_keys
         # Seed with the runner-provided offset so parallel pipelines start at
         # distinct keys instead of all hammering the first slot.
         try:
@@ -536,10 +530,6 @@ class RotatingOpenAIClient:
     def current_index(self) -> int:
         with self._lock:
             return self._cursor % len(self.api_keys) if self.api_keys else 0
-
-    def has_keys(self) -> bool:
-        with self._lock:
-            return any(i not in self._disabled for i in range(len(self.api_keys)))
 
     def record_usage(self, index: int, tokens: int) -> None:
         """Record tokens consumed by a completed request for TPM pacing."""
@@ -620,15 +610,6 @@ class RotatingOpenAIClient:
             self._cursor = (index + 1) % len(self.api_keys)
             return index, self.api_keys[index]
 
-    def get_client(self) -> str:
-        """Compatibility helper returning the next credential slot value."""
-        return self.acquire_key()[1]
-
-    def rotate_client(self) -> None:
-        with self._lock:
-            if self.api_keys:
-                self._cursor = (self._cursor + 1) % len(self.api_keys)
-
     def mark_rate_limited(self, index: int, retry_after: float) -> None:
         with self._lock:
             if 0 <= index < len(self.api_keys):
@@ -651,10 +632,6 @@ class RotatingOpenAIClient:
                 self._cooldown_until.pop(index, None)
                 if self.api_keys and self._cursor == index:
                     self._cursor = (index + 1) % len(self.api_keys)
-
-    # Compatibility names retained for older local diagnostics.
-    kill_client = disable_key
-    blacklist_key = disable_key
 
 
 openai_rotating_client = RotatingOpenAIClient()
@@ -694,12 +671,6 @@ def _is_rate_limit_error(exc: BaseException) -> bool:
         or "resource_exhausted" in text
         or "resource exhausted" in text
     )
-
-
-def _is_openai_depletion_error(exc: BaseException) -> bool:
-    """Compatibility classifier for exhausted/rate-limited provider slots."""
-    status = getattr(exc, "status_code", None)
-    return status in {401, 403, 429} or _is_rate_limit_error(exc)
 
 
 def _response_text(data: Any) -> Optional[str]:
@@ -1074,118 +1045,9 @@ class LLMClientProxy:
 
 
 genai_client = LLMClientProxy()
-get_genai_client = get_llm_client
 model_config: dict[str, Any] = {}
 if getattr(config, "SANDBOXED", False):
     model_config["system_instruction"] = (
         "You are running in a SANDBOXED environment. Execute tasks autonomously "
         "while respecting the configured security constraints."
     )
-
-
-def get_ai_response(
-    prompt: str,
-    model: Optional[str] = None,
-    raise_on_error: bool = False,
-    **kwargs: Any,
-) -> str:
-    """Return response text while preserving the historical error contract."""
-    try:
-        response = generate_content_with_retry(
-            model=_resolve_model(model),
-            contents=prompt,
-            config_params=kwargs.pop("config", model_config),
-            **kwargs,
-        )
-        return response.text
-    except Exception as exc:
-        if raise_on_error:
-            raise
-        return f"AI Error: {exc}"
-
-
-def _image_part(image_path: str) -> dict[str, Any]:
-    mime_type = mimetypes.guess_type(image_path)[0] or "image/png"
-    with open(image_path, "rb") as image_file:
-        image_bytes = image_file.read()
-    return {"inline_data": {"mime_type": mime_type, "data": image_bytes}}
-
-
-def analyze_image(image_path: str, context: str = "", retries: int = 5) -> str:
-    """Analyze a scientific figure/image with context."""
-    try:
-        prompt = f"Describe this scientific figure/table/diagram in detail. Context: {context}"
-        response = generate_content_with_retry(
-            model=_resolve_model(getattr(config, "VISION_MODEL", None)),
-            contents=[prompt, _image_part(image_path)],
-            config_params={"temperature": 0, "top_p": 0.95},
-            retries=retries,
-        )
-        return response.text
-    except Exception as exc:
-        return f"Vision Error: {exc}"
-
-
-def is_valid_scientific_figure(image_path: str, retries: int = 5) -> str:
-    """Filter out publisher logos, icons, and non-scientific images."""
-    prompt = """
-Classify this image into one of three categories:
-- FIGURE: a scientific result figure (graph, gel, microscopy, phenotype, schematic, chart)
-- UNCERTAIN: could be a figure or could be decorative/structural
-- JUNK: logo, icon, banner, separator, publisher mark, header image
-
-Reply with only one word: FIGURE, UNCERTAIN, or JUNK.
-"""
-    try:
-        response = generate_content_with_retry(
-            model=_resolve_model(getattr(config, "FILTERING_MODEL", None)),
-            contents=[prompt, _image_part(image_path)],
-            config_params={"temperature": 0, "top_p": 0.95},
-            retries=retries,
-        )
-        answer = response.text.strip().upper()
-        if "FIGURE" in answer:
-            return "FIGURE"
-        if "JUNK" in answer:
-            return "JUNK"
-        return "UNCERTAIN"
-    except Exception as exc:
-        print(f"Filter Error: {exc}")
-        return "UNCERTAIN"
-
-
-def _local_fallback_embedding(texts: list[str]) -> list:
-    """Deterministic compatibility embeddings for the otherwise-unused API."""
-    fallback_embeddings = []
-    for text in texts:
-        hash_bytes = hashlib.md5(text.encode("utf-8")).digest()
-        vector = [(byte / 127.5) - 1.0 for byte in hash_bytes]
-        fallback_embeddings.append((vector * 48)[:768])
-    return fallback_embeddings
-
-
-def get_embeddings(texts: list[str]) -> list:
-    """Return local compatibility embeddings; use local_embeddings for search."""
-    return _local_fallback_embedding([text[:8000] for text in texts])
-
-
-def get_embedding(text: str):
-    raise RuntimeError(
-        "Gemini embeddings removed. Use local_embeddings.get_local_embedder() "
-        "for SPECTER2/MiniLM embeddings."
-    )
-
-
-def query_with_image(text_query: str, image_path: Optional[str] = None) -> str:
-    """Query HCN SEC with optional image content."""
-    try:
-        contents: Any = [text_query, _image_part(image_path)] if image_path else text_query
-        model = getattr(config, "VISION_MODEL" if image_path else "AI_MODEL", None)
-        response = generate_content_with_retry(
-            model=_resolve_model(model),
-            contents=contents,
-            config_params={"temperature": 0, "top_p": 0.95},
-        )
-        return response.text
-    except Exception as exc:
-        return f"Query Error: {exc}"
