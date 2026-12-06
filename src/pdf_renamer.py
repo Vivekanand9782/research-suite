@@ -2,7 +2,6 @@ import os
 import sys
 import argparse
 import pymupdf
-import json
 import re
 import unicodedata
 import threading

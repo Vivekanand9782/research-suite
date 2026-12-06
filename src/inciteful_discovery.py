@@ -6,12 +6,10 @@ Inciteful-based discovery workflow:
 4. Rank by AI title relevance
 """
 
-import json
 import os
 import threading
 import concurrent.futures
 from typing import List, Dict, Tuple
-from pathlib import Path
 from inciteful_api import fetch_recommendations, fetch_direct_citations
 import enricher
 import parser as paper_parser
@@ -271,7 +269,6 @@ Return ONLY the research question, nothing else."""
 
 def main():
     """Example usage of IncitefulDiscovery."""
-    import sys
 
     # Example seed papers
     seed_papers = [

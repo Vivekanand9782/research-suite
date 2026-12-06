@@ -3,7 +3,6 @@ import threading
 from unittest.mock import patch
 
 import pytest
-import requests
 
 import genai_client
 
