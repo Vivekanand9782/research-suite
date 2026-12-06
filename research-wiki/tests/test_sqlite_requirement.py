@@ -76,14 +76,27 @@ def test_auto_improve_rejects_old_sqlite_before_running_steps(monkeypatch, capsy
     assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in capsys.readouterr().err
 
 
-def test_sync_missing_pdfs_rejects_old_sqlite_before_creating_data_dir(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("complete", [False, True], ids=["missing-pdf", "complete-corpus"])
+def test_sync_missing_pdfs_checks_sqlite_only_when_sync_is_needed(monkeypatch, tmp_path, capsys, complete):
     from scripts import sync_missing_corpus_pdfs
 
     _set_sqlite_version(monkeypatch, (3, 37, 2))
     monkeypatch.setattr("sys.argv", ["sync_missing_corpus_pdfs.py"])
-    monkeypatch.setattr(sync_missing_corpus_pdfs, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(sync_missing_corpus_pdfs, "RAW_PAPERS_DIR", tmp_path / "raw")
+    data_dir = tmp_path / "data"
+    raw_dir = tmp_path / "raw"
+    raw_dir.mkdir()
+    (raw_dir / "paper.md").write_text("# Paper\n", encoding="utf-8")
+    if complete:
+        data_dir.mkdir()
+        (data_dir / "paper.pdf").write_bytes(b"%PDF-" + b" " * 10_000)
+    monkeypatch.setattr(sync_missing_corpus_pdfs, "DATA_DIR", data_dir)
+    monkeypatch.setattr(sync_missing_corpus_pdfs, "RAW_PAPERS_DIR", raw_dir)
 
-    assert sync_missing_corpus_pdfs.main() == 1
-    assert not list(tmp_path.iterdir())
-    assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in capsys.readouterr().err
+    assert sync_missing_corpus_pdfs.main() == (0 if complete else 1)
+    output = capsys.readouterr()
+    if complete:
+        assert "100% Corpus Parity" in output.out
+        assert not output.err
+    else:
+        assert not data_dir.exists()
+        assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in output.err
