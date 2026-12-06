@@ -529,10 +529,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    if not (llm_config and llm_config.get_api_keys()):
-        print("ERROR: configure API keys for the active LLM provider.", file=sys.stderr)
-        sys.exit(2)
-
     if args.status:
         if not STATE_PATH.exists():
             print("no prior runs")
@@ -561,6 +557,10 @@ def main() -> None:
         for t, n in topics.most_common():
             print(f"  {t}: {n}")
         return
+
+    if not (llm_config and llm_config.get_api_keys()):
+        print("ERROR: configure API keys for the active LLM provider.", file=sys.stderr)
+        sys.exit(2)
 
     run_batch(args)
 
