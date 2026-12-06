@@ -10,7 +10,7 @@ This file covers only what is unique to `paper_agent/`.
 cd ~/Desktop/antigravity/paper_agent && source venv/bin/activate
 python src/main.py --help
 # enrich  download  scrape-hybrid  scrape-inciteful
-# generate-seeds  asta  feynman
+# generate-seeds  asta
 ```
 
 ## Test
@@ -31,7 +31,7 @@ cd ~/Desktop/antigravity/paper_agent && python -m pytest tests/ -v
 
 ## Adapters (each wraps one external source)
 
-`tinyfish_adapter.py` · `asta_adapter.py` · `feynman_adapter.py` · `inciteful_discovery.py` · `inciteful_api.py` · `paper_search_mcp_adapter.py` · `s2_api.py` · `scholarly_search.py`
+`tinyfish_adapter.py` · `asta_adapter.py` · `inciteful_discovery.py` · `inciteful_api.py` · `paper_search_mcp_adapter.py` · `s2_api.py` · `scholarly_search.py`
 
 ## Constraints
 
