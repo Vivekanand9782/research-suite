@@ -5,7 +5,7 @@
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
 [![CI](https://github.com/Vivekanand9782/research-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-suite/actions)
 
-Paper Agent is an autonomous academic literature discovery, ranking, and scientific synthesis platform. It combines multi-channel paper discovery (Semantic Scholar, Inciteful citation graphs, TinyFish, OpenAlex, Crossref, and curated `paper-search-mcp` connectors), AI-powered relevance scoring, AllenAI's **ASTA Science Agents** strategies, and **Feynman Research Skills** into a unified research CLI.
+Paper Agent is an autonomous academic literature discovery, ranking, and scientific synthesis platform. It combines multi-channel paper discovery (Semantic Scholar, Inciteful citation graphs, TinyFish, OpenAlex, Crossref, and curated `paper-search-mcp` connectors), AI-powered relevance scoring, and AllenAI's **ASTA Science Agents** strategies into a unified research CLI.
 
 ```mermaid
 flowchart TD
@@ -21,7 +21,7 @@ flowchart TD
     MATCH --> ING
     ING --> WIKI[Research Wiki sources and entity graph]
     WIKI --> RAG[Local RAG search and evidence]
-    DISC --> SYN[Optional ASTA and Feynman synthesis]
+    DISC --> SYN[Optional ASTA synthesis]
 ```
 
 ---
@@ -73,7 +73,6 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 | :--- | :--- | :--- |
 | **Hybrid Discovery** | `paper-agent scrape-hybrid "keywords"` | Discover, rank, download approved PDFs, then ingest available papers into Research Wiki by default |
 | **ASTA Science Agents** | `python3 src/main.py asta "query" [--mode MODE]` | ASTA ScholarQA synthesis, DIGESTables comparative table, or intent routing |
-| **Feynman Skills** | `python3 src/main.py feynman "query"` | Feynman 3-agent literature review (consensus, contradictions, PI mapping, open questions) |
 | **Seed Discovery** | `python3 src/main.py scrape-inciteful seeds.bib` | Citation-graph expansion from a list of known seed DOIs |
 | **PDF Download** | `paper-agent download DOI_OR_BIB_OR_MD [--download-only]` | Download from one DOI, a BibTeX file, or enriched Markdown; ingestion follows by default |
 | **PDF Ingestion** | `paper-agent ingest [PDF_DIR_OR_FILES_OR_DOI_OR_BIB]` | Ingest independent PDFs, scan the shared PDF folder, or ingest local PDFs matched from the download manifest |
@@ -103,7 +102,7 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 5. **Stage 2 Enrichment & Final Ranking**: Enriches bounded pass/uncertain candidates, reruns the deterministic scope gate over title + abstract evidence, and ranks the remaining records.
 6. **Evidence-Bearing Final Decisions**: Assigns `auto-download`, `review`, or `reject`. Scores cannot override missing facets or exclusions; incomplete two-stage runs never auto-download.
 7. **Pre-Download Invariant**: Recomputes scope evidence against the trusted run contract and verifies ranking status, score/threshold consistency, policy version, and exclusions before writing or downloading the auto-download list.
-8. **Optional Synthesis**: `--synthesize` runs ASTA comparative-table/ScholarQA and Feynman analysis only on auto-download papers; synthesis is off by default.
+8. **Optional Synthesis**: `--synthesize` runs ASTA comparative-table and ScholarQA analysis only on auto-download papers; synthesis is off by default.
 9. **PDF Downloads & Deterministic Naming**: The relevance-agnostic downloader receives only invariant-approved records, writes traversal-safe deterministic filenames, and mirrors successful PDFs into `data/`.
 10. **Direct Local RAG Ingestion**: After downloads, available PDFs go straight to Research Wiki. Use `--download-only` to stop after saving PDFs.
 
@@ -113,7 +112,7 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 * `--stage2-num-related N`: Related papers per Inciteful seed (`1–500`, default: `30`).
 * `--final-threshold N`: Auto-download score boundary (`60–100`, default: `80`); scope gates and the invariant remain mandatory.
 * `--rank-only`: Write decisions and reports but do not download PDFs.
-* `--synthesize`: Opt into ASTA + Feynman synthesis (off by default).
+* `--synthesize`: Opt into ASTA synthesis (off by default).
 * `--secondary-abstract-ranking`: Retained for CLI compatibility; precision-run review papers are never auto-promoted by this option.
 * `--no-citations`: Skip direct reference fetching during expansion.
 * `--no-paper-search-mcp`: Disable the complementary federated provider for one run.
@@ -154,29 +153,7 @@ python3 src/main.py asta "how to establish nitrogen fixation in rice" --mode sch
 
 ---
 
-### 3. `feynman` — Feynman First-Principles Literature Review Engine
-
-Executes the 3-agent **Feynman Literature Review** workflow (Researcher, Verifier, Reviewer).
-
-```bash
-python3 src/main.py feynman "your research topic" [--output FILE]
-```
-
-#### Outputs & Analyses Provided:
-1. **Core Scientific Consensus**: Claims supported across multiple independent papers.
-2. **Disagreements & Contradictions**: Conflicting findings, differing yields, or methodological disputes between studies.
-3. **PI & Lab Corpus Mapping**: Lead research groups, author networks, and flagship institutions driving the field.
-4. **Open Research Questions & Knowledge Gaps**: Unresolved bottlenecks and future experimental targets.
-5. **Provenance Sidecar**: Citation index with verified DOIs.
-
-#### Example:
-```bash
-python3 src/main.py feynman "transgene free genome editing RNP delivery in cereals" --output feynman_rnp_review.md
-```
-
----
-
-### 4. `scrape-inciteful` — Seed-Based Citation Graph Discovery
+### 3. `scrape-inciteful` — Seed-Based Citation Graph Discovery
 
 Expands an existing bibliography (`.bib` file) using Inciteful's citation graph. Because this seed-only route has no user scope contract, it writes ranked candidates to `inciteful_review.md` and does not authorize automatic PDF downloads by score alone; explicitly reviewed lists can be passed to `download`.
 
@@ -192,7 +169,7 @@ python3 src/main.py scrape-inciteful /path/to/seeds.bib [OPTIONS]
 
 ---
 
-### 5. `download` — Cascading PDF Downloader & Auto-Renamer
+### 4. `download` — Cascading PDF Downloader & Auto-Renamer
 
 Downloads full-text PDFs from one DOI, a BibTeX bibliography, or an enriched Markdown list using a multi-tier resolution cascade.
 
@@ -209,7 +186,7 @@ paper-agent download <DOI|references.bib|enriched.md> [--download-only] [--outpu
 * **Central Mirroring**: Automatically consolidates downloaded PDFs into the configured workspace master database.
 * **Synchronous Wiki Handoff**: Available downloaded PDFs go directly to Research Wiki after acquisition. Use `--download-only` to save PDFs without ingestion.
 
-### 6. Research Wiki & Local RAG
+### 5. Research Wiki & Local RAG
 
 `scrape-hybrid` downloads approved papers and ingests available PDFs by default. Ingestion runs before the command exits.
 
@@ -240,7 +217,7 @@ Use `paper-agent download DOI_OR_BIB --download-only` to save PDFs without inges
 
 ---
 
-### 7. Utility Commands
+### 6. Utility Commands
 
 #### `enrich` — Metadata Enrichment
 Resolves missing abstracts, DOIs, PMIDs, and author lists across OpenAlex, Europe PMC, and CrossRef.

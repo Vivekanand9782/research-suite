@@ -64,7 +64,7 @@ python3 src/main.py scrape-hybrid "TaMFT wheat seed dormancy" --output-dir data/
 | `--final-threshold N` | Auto-download score boundary (safe range 60–100; scope still mandatory) | `80` |
 | `--rank-only` | Write rankings/decisions without downloading PDFs | `false` |
 | `--email EMAIL` | Override the contact sent to providers that support a contact address | Provider-specific configured defaults |
-| `--synthesize` | Run optional ASTA + Feynman analysis on approved papers | `false` |
+| `--synthesize` | Run optional ASTA analysis on approved papers | `false` |
 | `--no-paper-search-mcp` | Disable complementary MCP connectors for this run | `false` |
 | `--paper-search-sources` | Comma-separated list of MCP sources (`pubmed,pmc,core,hal`) | Default curated set |
 
@@ -131,9 +131,9 @@ python3 src/main.py download enriched_papers.md --output-dir ../data
 
 ---
 
-### 🌟 5. ASTA Science Agents & Feynman Synthesis
+### 🌟 5. ASTA Science Agents Synthesis
 
-Generate structured literature synthesis matrices, comparative tables, and contradictory evidence analyses:
+Generate structured literature synthesis matrices and comparative tables:
 
 ```bash
 # ASTA 6-column comparative literature table (Crop, Gene, Tool, Phenotype, DOI)
@@ -141,9 +141,6 @@ python3 src/main.py asta "CRISPR genome editing in potato for late blight" --mod
 
 # ASTA ScholarQA multi-section synthesis report
 python3 src/main.py asta "mechanisms of drought tolerance in wheat" --mode scholar_qa --output drought_report.md
-
-# Feynman 3-agent scientific consensus & contradiction review
-python3 src/main.py feynman "transgene-free CRISPR delivery methods in plants" --output feynman_review.md
 ```
 
 ---
