@@ -80,16 +80,18 @@ def test_launcher_accepts_legacy_hcnsec_keys(launcher, tmp_path):
     assert result_path.read_text().splitlines()[0] == "legacy-key"
 
 
-def test_launcher_loads_dotenv_from_current_directory(launcher, tmp_path):
+@pytest.mark.parametrize("dotenv_location", ["invoking-directory", "."])
+def test_launcher_ignores_dotenv_outside_workspace(launcher, tmp_path, dotenv_location):
     cwd = tmp_path / "invoking-directory"
     cwd.mkdir()
-    (cwd / ".env").write_text("GENERAL_COMPUTE_API_KEYS=cwd-key\nDRIVER_SETTING=loaded\n")
+    (tmp_path / dotenv_location / ".env").write_text("GENERAL_COMPUTE_API_KEYS=external-key\n")
     result_path = cwd / "result"
 
     result = run_launcher(launcher, result_path)
 
-    assert result.returncode == 0, result.stderr
-    assert result_path.read_text().splitlines() == ["cwd-key", "loaded"]
+    assert result.returncode == 1
+    assert "GENERAL_COMPUTE_API_KEYS" in result.stderr
+    assert not result_path.exists()
 
 
 def test_launcher_rejects_empty_key_list(launcher, tmp_path):
