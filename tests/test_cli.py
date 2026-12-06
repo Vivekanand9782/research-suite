@@ -83,6 +83,67 @@ def test_enrich_doi_lists_use_distinct_default_output_names(tmp_path, monkeypatc
     assert not Path("doi_input_enriched.md").exists()
 
 
+@pytest.mark.parametrize(
+    ("command", "args", "message"),
+    [
+        ("enrich", ["missing.bib"], "Input file not found: missing.bib"),
+        ("enrich", ["folder"], "Expected an input file, not a directory: folder"),
+        ("enrich", ["bad.txt"], "No valid DOIs found in DOI list file: bad.txt"),
+        ("enrich", ["empty.md"], "No paper entries found in the input file"),
+        ("enrich", ["malformed.bib"], "No paper entries found in the input file"),
+        ("enrich", ["corrupt.md"], "invalid start byte"),
+        ("enrich", ["~no-such-research-suite-user/paper.md"], "Could not determine home directory"),
+        ("enrich", ["paper.md", "-o", "folder"], "Expected an output file, not a directory"),
+        ("enrich", ["paper.md", "-o", "bad.txt/out.md"], "File exists: 'bad.txt'"),
+        ("enrich", ["paper.md", "--workers", "0"], "--workers must be greater than 0"),
+        ("enrich", ["paper.md", "--workers", "wrong"], "invalid int value: 'wrong'"),
+        ("ingest", ["missing.bib"], "Input not found or not a DOI"),
+        ("ingest", ["~no-such-research-suite-user/paper.md"], "Could not determine home directory"),
+        ("ingest", ["missing.pdf"], "Not a PDF file:"),
+        ("ingest", ["directory.pdf", "missing.pdf"], "Not a PDF file:"),
+        ("ingest", ["paper.md", "missing.pdf"], "Use one DOI/DOI-list/BibTeX/Markdown source"),
+        ("ingest", ["unsupported.zip"], "must be DOI(s), a DOI list"),
+        ("ingest", ["bad.txt"], "No valid DOIs found in DOI list file: bad.txt"),
+        ("ingest", ["malformed.bib"], "No paper entries found in the input file"),
+        ("ingest", ["empty.md"], "No paper entries found in the input file"),
+        ("ingest", ["corrupt.md"], "invalid start byte"),
+        ("ingest", ["paper.md", "--pdf-folder", "folder"], "Unreadable download manifest:"),
+        ("ingest", ["--pdf-folder", "missing-folder"], "PDF folder does not exist"),
+        ("ingest", ["--pdf-folder", "bad.txt"], "PDF folder does not exist or is not a directory"),
+        ("ingest", ["--workers", "wrong"], "invalid int value: 'wrong'"),
+    ],
+)
+def test_enrich_and_ingest_report_bad_input(command, args, message, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(tmp_path / "shared-pdfs"))
+    monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", tmp_path)
+    monkeypatch.setenv("PAPER_AGENT_OPENALEX_BATCH_ENRICH", "false")
+    Path("bad.txt").write_text("not a DOI\n", encoding="utf-8")
+    Path("empty.md").touch()
+    Path("malformed.bib").write_text("@article{unfinished,", encoding="utf-8")
+    Path("corrupt.md").write_bytes(b"\xff")
+    Path("paper.md").write_text(
+        "## Fixture paper\nTitle: Fixture paper\nDOI: 10.1000/fixture\n"
+        "Authors: Fixture Author\nYear: 2024\nJournal: Fixture Journal\n"
+        "Abstract: Fixture abstract.\n",
+        encoding="utf-8",
+    )
+    Path("unsupported.zip").touch()
+    Path("directory.pdf").mkdir()
+    Path("folder").mkdir()
+    Path("folder/download_manifest.json").write_text("{invalid json", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["paper-agent", command, *args])
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    output = capsys.readouterr()
+    assert exc_info.value.code != 0
+    assert f"paper-agent {command}: error:" in output.err
+    assert message in output.err
+    assert "Traceback" not in output.out + output.err
+
+
 def test_asta_help_includes_output_option():
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
