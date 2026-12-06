@@ -311,6 +311,20 @@ def test_daemon_recovers_stale_socket(fake_daemon):
     assert not path.exists()
 
 
+def test_daemon_sigterm_while_client_is_not_reading(fake_daemon):
+    start, _, _, _ = fake_daemon
+    path, proc = start()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(5)
+        client.connect(str(path))
+        request = {"id": 1, "op": "text", "inputs": ["x"] * 1024}
+        client.sendall((json.dumps(request) + "\n").encode())
+        assert client.recv(1, socket.MSG_PEEK) == b"{"
+        proc.terminate()
+        assert proc.wait(timeout=3) == 0
+        assert not path.exists()
+
+
 @pytest.mark.parametrize("terminate", [False, True])
 def test_daemon_idle_and_sigterm_cleanup(fake_daemon, terminate):
     start, _, _, _ = fake_daemon

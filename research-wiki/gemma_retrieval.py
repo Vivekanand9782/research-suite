@@ -230,6 +230,18 @@ def _cached_vector(blob):
     return _unit_vectors(np.frombuffer(blob, dtype="<f4").reshape(1, 768))[0]
 
 
+def _send_daemon_response(conn, response, should_stop):
+    pending = memoryview((json.dumps(response) + "\n").encode())
+    while pending and not should_stop():
+        try:
+            written = conn.send(pending)
+        except socket.timeout:
+            continue
+        if not written:
+            raise BrokenPipeError("Daemon client disconnected")
+        pending = pending[written:]
+
+
 def _serve_worker_daemon(socket_path, idle_seconds=180.0):
     socket_path = Path(socket_path)
     if not math.isfinite(idle_seconds) or idle_seconds <= 0:
@@ -299,6 +311,7 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                 except socket.timeout:
                     continue
                 with conn:
+                    conn.settimeout(0.25)
                     pending = b""
                     while not shutdown and worker.process.poll() is None:
                         remaining = deadline - time.monotonic()
@@ -318,6 +331,7 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                             break
                         while not shutdown and b"\n" in pending:
                             line, pending = pending.split(b"\n", 1)
+                            stop_after_response = False
                             try:
                                 request = json.loads(line)
                                 operation = request.get("op")
@@ -333,15 +347,18 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                                                 "errors": [None] * len(inputs)}
                                 elif operation == "shutdown":
                                     response = {"ok": True}
-                                    shutdown = True
+                                    stop_after_response = True
                                 else:
                                     raise ValueError("unknown operation")
                             except (ValueError, KeyError, AttributeError, GemmaError) as exc:
                                 response = {"ok": False, "error": str(exc)}
                             try:
-                                conn.sendall((json.dumps(response) + "\n").encode())
+                                _send_daemon_response(conn, response, lambda: shutdown)
                             except OSError:
                                 break
+                            finally:
+                                if stop_after_response:
+                                    shutdown = True
                             deadline = time.monotonic() + idle_seconds
     except _WorkerShutdown:
         pass
