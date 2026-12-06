@@ -1,0 +1,3 @@
+# pdftext native-crash quarantine: PDF stems (no extension), one per line.
+# Files listed here skip the pdfium extraction path and fall through to
+# pymupdf4llm. Add a stem only after it reproducibly crashes pdfium.

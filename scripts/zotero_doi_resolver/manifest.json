@@ -1,0 +1,15 @@
+{
+  "manifest_version": 2,
+  "name": "Antigravity DOI Citation Resolver",
+  "version": "1.2.1",
+  "description": "Resolves DOIs via Zotero (library or no-save translators) and renders CSL in-text citations and references on localhost.",
+  "author": "Antigravity",
+  "applications": {
+    "zotero": {
+      "id": "antigravity-doi-resolver@antigravity.local",
+      "update_url": "https://127.0.0.1/antigravity-doi-resolver/updates.json",
+      "strict_min_version": "7.0",
+      "strict_max_version": "10.*"
+    }
+  }
+}
