@@ -1,9 +1,9 @@
-"""HCN SEC (Aerolink) LLM client used by Paper Agent.
+"""Unified LLM client used by Paper Agent.
 
 The module rotates credentials for the active LLM provider. It preserves the
 small ``genai_client.models.generate_content`` surface used by existing Paper
 Agent callers while sending OpenAI-compatible chat-completion payloads to the
-General Compute endpoint (default ``https://api.generalcompute.com/v1``), model minimax-m2.7.
+active provider's chat-completions endpoint.
 
 Ported from research-wiki/genai_client.py (2026-08-02) with Paper Agent
 compatibility retained: ``LLMClientError`` (with ``status_code`` /
@@ -66,8 +66,8 @@ _CONTEXT_ERROR_MARKERS = (
 # 403 is emitted intermittently by the justwoker.icu WAF on otherwise
 # valid requests; retries with backoff succeed, so treat it as transient.
 _RETRYABLE_STATUS_CODES = {403, 408, 409, 425, 429}
-_DEFAULT_MODEL = llm_config.get_model() if llm_config is not None else "minimax-m2.7"
-_DEFAULT_LONG_CONTEXT_MODEL = llm_config.get_long_context_model() if llm_config is not None else "minimax-m2.7"
+_DEFAULT_MODEL = llm_config.get_model() if llm_config is not None else "gpt-4o"
+_DEFAULT_LONG_CONTEXT_MODEL = llm_config.get_long_context_model() if llm_config is not None else "gpt-4o"
 _SUPPORTED_MODELS = frozenset(
     set(llm_config.KNOWN_MODEL_OUTPUT_LIMITS.keys() if llm_config is not None else {})
     | {"claude-opus-5-thinking", "kat-coder-pro-v2.5", "auto", "gpt-oss-120b", "minimax-m2.7", "Qwen3.6-35B-A3B", "DeepSeek-V4-Flash", "DeepSeek-V4-Pro", "glm-5.2"}
@@ -144,7 +144,7 @@ LLMClientError = GeneralComputeError
 
 
 class _ProviderConnectionError(GeneralComputeError, NetworkUnavailable):
-    """A connection could not be established with General Compute."""
+    """A connection could not be established with LLM provider."""
 
 
 class _ProviderCircuitOpen(GeneralComputeError):
@@ -152,7 +152,7 @@ class _ProviderCircuitOpen(GeneralComputeError):
 
     def __init__(self) -> None:
         super().__init__(
-            "General Compute is temporarily unavailable after a recent "
+            "LLM provider is temporarily unavailable after a recent "
             "transient failure; retry after the provider cooldown.",
             retryable=True,
         )
@@ -239,7 +239,7 @@ def _validate_model(model: str) -> str:
     if candidate not in _SUPPORTED_MODELS and candidate not in active_models:
         supported = ", ".join(sorted(_SUPPORTED_MODELS))
         raise GeneralComputeError(
-            f"Unsupported General Compute model '{candidate}'. Supported models: {supported}.",
+            f"Unsupported LLM provider model '{candidate}'. Supported models: {supported}.",
             category="configuration",
         )
     return candidate
@@ -248,7 +248,7 @@ def _validate_model(model: str) -> str:
 def _get_general_compute_base_url() -> str:
     if llm_config is not None:
         return llm_config.get_chat_completions_url()
-    return "https://api.generalcompute.com/v1/chat/completions"
+    return ""
 
 
 def _resolve_model(model: Optional[str] = None) -> str:
@@ -256,8 +256,6 @@ def _resolve_model(model: Optional[str] = None) -> str:
         model
         or (llm_config.get_model() if llm_config is not None else None)
         or os.environ.get("LLM_MODEL")
-        or os.environ.get("AEROLINK_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_MODEL")
         or getattr(config, "GENERAL_COMPUTE_MODEL", None)
         or getattr(config, "AI_MODEL", None)
         or _DEFAULT_MODEL
@@ -269,8 +267,6 @@ def _resolve_long_context_model() -> str:
     candidate = (
         (llm_config.get_long_context_model() if llm_config is not None else None)
         or os.environ.get("LLM_LONG_CONTEXT_MODEL")
-        or os.environ.get("AEROLINK_LONG_CONTEXT_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL")
         or getattr(config, "GENERAL_COMPUTE_LONG_CONTEXT_MODEL", None)
         or _DEFAULT_LONG_CONTEXT_MODEL
     )
@@ -592,7 +588,7 @@ class RotatingOpenAIClient:
                     return index, self.api_keys[index]
             if not active:
                 raise GeneralComputeError(
-                    "All configured General Compute API keys are unavailable.",
+                    "All configured LLM provider API keys are unavailable.",
                     category="configuration",
                 )
             # All active keys are cooling down. Select the one that becomes
@@ -651,19 +647,6 @@ def _is_context_error(response: Any) -> bool:
     return any(marker in body for marker in _CONTEXT_ERROR_MARKERS)
 
 
-def _is_rate_limit_error(exc: BaseException) -> bool:
-    status = getattr(exc, "status_code", None)
-    if status == 429:
-        return True
-    text = str(exc).lower()
-    return (
-        "429" in text
-        or "rate limit" in text
-        or "resource_exhausted" in text
-        or "resource exhausted" in text
-    )
-
-
 def _response_text(data: Any) -> Optional[str]:
     if not isinstance(data, dict):
         return None
@@ -686,7 +669,7 @@ def _response_text(data: Any) -> Optional[str]:
 
 
 def _response_reasoning(data: Any) -> Optional[str]:
-    """Extract reasoning from General Compute or common compatible fields."""
+    """Extract reasoning from LLM provider or common compatible fields."""
     if not isinstance(data, dict):
         return None
     choices = data.get("choices") or []
@@ -891,7 +874,7 @@ def generate_content_with_retry(
                     last_kind = f"HTTP {status} authentication rejection"
                     continue
                 raise GeneralComputeError(
-                    f"General Compute request rejected with HTTP {status}.",
+                    f"LLM provider request rejected with HTTP {status}.",
                     retryable=False,
                     status_code=status,
                     category="request",
@@ -921,7 +904,7 @@ def generate_content_with_retry(
                 last_kind = f"HTTP {status} service response"
             elif status >= 400:
                 raise GeneralComputeError(
-                    f"General Compute request failed with HTTP {status}.",
+                    f"LLM provider request failed with HTTP {status}.",
                     retryable=False,
                     status_code=status,
                     category="service",
@@ -974,7 +957,7 @@ def generate_content_with_retry(
             _reset_http_session()
             if is_connection_failure(exc):
                 raise _ProviderConnectionError(
-                    "Could not connect to General Compute; check your network, DNS, or proxy settings.",
+                    "Could not connect to LLM provider; check your network, DNS, or proxy settings.",
                     category="transport",
                 ) from exc
             last_kind = f"transport error ({type(exc).__name__})"
@@ -987,7 +970,7 @@ def generate_content_with_retry(
 
     _open_provider_circuit()
     raise GeneralComputeError(
-        f"General Compute request failed after {transient_attempts} attempts "
+        f"LLM provider request failed after {transient_attempts} attempts "
         f"({last_kind}).",
         retryable=True,
         category="transport",

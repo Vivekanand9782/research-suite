@@ -59,7 +59,6 @@ DEFAULT_CACHE = WIKI_ROOT / ".corpus_label_doi_cache.json"
 
 MAILTO = os.environ.get("DEFAULT_EMAIL", "").strip() or "corpus-audit@antigravity.internal"
 USER_AGENT = f"AntigravityCorpusLabelAudit/1.0 (mailto:{MAILTO})"
-CROSSREF_WORKERS = 6
 REQUEST_PAUSE = 0.12
 
 DOI_RE = re.compile(r"10\.\d{4,9}/[^\s\"'<>\]\)]+", re.IGNORECASE)

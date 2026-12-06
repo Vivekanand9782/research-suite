@@ -25,7 +25,6 @@ from typing import Any, Callable, Sequence
 HERE = Path(__file__).resolve().parent
 WORKSPACE_ROOT = HERE.parent if HERE.name == "research-wiki" else HERE
 WIKI_DIR = HERE / "wiki" if HERE.name == "research-wiki" else HERE / "research-wiki" / "wiki"
-RAW_INDEX_PATH = HERE / "raw" / "raw_passage_index.sqlite3" if HERE.name == "research-wiki" else HERE / "research-wiki" / "raw" / "raw_passage_index.sqlite3"
 
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
@@ -160,13 +159,10 @@ class RAGResponse:
     answer: str
     hits: list[dict[str, Any]]
     model: str
-    retrieval_mode: str
     intent: str
     retrieval_ms: float
     synthesis_ms: float
     total_ms: float
-    grounding_ok: bool
-    grounding_confidence: float
     verified_entities: list[str]
     unsupported_entities: list[str]
     invalid_citations: list[str]
@@ -1038,13 +1034,13 @@ class RAGEngine:
         counts: dict[int, int] = collections.defaultdict(int)
         left = 0
         for right in range(len(positions)):
-            pos_r, tok_idx_r = positions[right]
+            _, tok_idx_r = positions[right]
             if counts[tok_idx_r] == 0:
                 distinct_count += 1
             counts[tok_idx_r] += 1
 
             while positions[right][0] - positions[left][0] > actual_window:
-                pos_l, tok_idx_l = positions[left]
+                _, tok_idx_l = positions[left]
                 counts[tok_idx_l] -= 1
                 if counts[tok_idx_l] == 0:
                     distinct_count -= 1
@@ -2104,13 +2100,10 @@ class RAGEngine:
             answer=f"Retrieved {len(hits)} evidence passages for query: {query!r}.",
             hits=hits,
             model="",
-            retrieval_mode="evidence",
             intent=intent,
             retrieval_ms=round(ret_ms, 2),
             synthesis_ms=0.0,
             total_ms=round(total_ms, 2),
-            grounding_ok=True,
-            grounding_confidence=1.0,
             verified_entities=[],
             unsupported_entities=[],
             invalid_citations=[],

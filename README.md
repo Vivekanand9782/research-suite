@@ -112,6 +112,8 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 * `--stage2-num-related N`: Related papers per Inciteful seed (`1–500`, default: `30`).
 * `--final-threshold N`: Auto-download score boundary (`60–100`, default: `80`); scope gates and the invariant remain mandatory.
 * `--rank-only`: Write decisions and reports but do not download PDFs.
+* `--download-only`: Save approved PDFs without Research Wiki ingestion.
+* `--ingest-existing`: Skip downloading and ingest matching PDFs already in the local store. It is mutually exclusive with `--download-only`.
 * `--synthesize`: Opt into ASTA synthesis (off by default).
 * `--secondary-abstract-ranking`: Retained for CLI compatibility; precision-run review papers are never auto-promoted by this option.
 * `--no-citations`: Skip direct reference fetching during expansion.
@@ -166,6 +168,7 @@ python3 src/main.py scrape-inciteful /path/to/seeds.bib [OPTIONS]
 * `--num-related N`: Number of related papers per seed (default: `50`).
 * `--relevance-threshold N`: Legacy score display option; it does not authorize downloads without scope decisions (default: `60`).
 * `--rank-only`: Stop after ranking/review output.
+* `--download-only`: Retained for compatibility; it does not bypass review because this route does not auto-download.
 
 ---
 
@@ -281,6 +284,12 @@ PAPER_AGENT_OPENALEX_CONTENT_DAILY_LIMIT=90
 # Optional explicit Chrome/Chromium executable. If omitted, common macOS and
 # Playwright-cache locations are detected once at startup.
 # PAPER_AGENT_BROWSER_EXECUTABLE=/path/to/chrome
+
+# Optional local biblio-mcp server for biblio-search/biblio-get. Build it
+# separately with npm install && npm run build, then point at dist/index.js.
+# BIBLIO_ENABLED=true
+# BIBLIO_SERVER_PATH=/path/to/biblio-mcp/dist/index.js
+# BIBLIO_NODE_BIN=/path/to/node
 ```
 
 

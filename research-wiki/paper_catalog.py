@@ -181,13 +181,6 @@ class PaperCatalog:
 
         return None
 
-    def get_verified_doi(self, key: str | None) -> str | None:
-        """Return the verified DOI for a paper slug/path, or None if unindexed or missing."""
-        meta = self.get_metadata(key)
-        if meta and meta.doi:
-            return meta.doi
-        return None
-
     def lookup_by_doi(self, doi: str | None) -> PaperMetadata | None:
         """Lookup paper metadata by its DOI."""
         if not doi:
@@ -201,11 +194,6 @@ class PaperCatalog:
     def is_known_doi(self, doi: str | None) -> bool:
         """Check whether a DOI exists in our indexed corpus."""
         return self.lookup_by_doi(doi) is not None
-
-    def all_known_dois(self) -> set[str]:
-        """Return set of all verified DOIs in the local database."""
-        self._ensure_loaded()
-        return set(self._doi_cache.keys())
 
 
 # Global default instance

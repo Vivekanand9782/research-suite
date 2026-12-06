@@ -1,15 +1,14 @@
-"""General Compute LLM client used by Research Wiki.
+"""Unified LLM client used by Research Wiki.
 
 The module rotates credentials for the active LLM provider. It preserves the small
 Gemini-style ``genai_client.models.generate_content`` surface used by
 existing callers while sending OpenAI-compatible chat-completion payloads
-to the workspace chat-completions endpoint (default ``https://api.generalcompute.com/v1``, minimax-m2.7).
+to the active provider's chat-completions endpoint.
 """
 
 from __future__ import annotations
 
 import base64
-import hashlib
 import re
 import threading
 import time
@@ -50,12 +49,12 @@ _SUPPORTED_MODELS = frozenset(
     | {_DEFAULT_MODEL, _DEFAULT_LONG_CONTEXT_MODEL, "claude-opus-5-thinking", "gpt-oss-120b", "minimax-m2.7", "deepseek-v3.2", "deepseek-v3.1", "Qwen3.6-35B-A3B"}
 )
 _MODEL_OUTPUT_LIMITS = dict(llm_config.KNOWN_MODEL_OUTPUT_LIMITS)
-# General Compute per-key token budget. The client paces requests per key
+# LLM provider per-key token budget. The client paces requests per key
 # so a rolling one-minute window stays under this minus a safety headroom,
 # avoiding 429s that a pure RPM backoff cannot prevent.
 _TPM_WINDOW_SECONDS = 60.0
 
-# Group-wide request pacer. General Compute publishes a per-minute request
+# Group-wide request pacer. LLM provider publishes a per-minute request
 # limit (60 RPM per credential), not a multi-hour request-count quota, so this
 # window is one minute. Real pacing is per key (cooldowns + TPM headroom); this
 # is only a pool-wide ceiling that stops a runaway worker pool. The old
@@ -82,7 +81,7 @@ class _ProviderCircuitOpen(GeneralComputeError):
 
     def __init__(self) -> None:
         super().__init__(
-            "General Compute is temporarily unavailable after a recent "
+            "LLM provider is temporarily unavailable after a recent "
             "transient failure; retry after the provider cooldown.",
             retryable=True,
         )
@@ -149,7 +148,7 @@ def _validate_model(model: str) -> str:
     ):
         supported = ", ".join(sorted(_SUPPORTED_MODELS))
         raise GeneralComputeError(
-            f"Unsupported General Compute model '{candidate}'. Supported models: {supported}."
+            f"Unsupported LLM provider model '{candidate}'. Supported models: {supported}."
         )
     return candidate
 
@@ -363,11 +362,8 @@ class OpenAIResponseWrapper:
         return dict(self._usage)
 
 
-ResponseWrapper = OpenAIResponseWrapper
-
-
 class RotatingOpenAIClient:
-    """Thread-safe round-robin state for General Compute credentials."""
+    """Thread-safe round-robin state for LLM provider credentials."""
 
     def __init__(self, api_keys: Optional[list[str]] = None):
         self.endpoint_url = None
@@ -391,15 +387,6 @@ class RotatingOpenAIClient:
 
     def __len__(self) -> int:
         return len(self.api_keys)
-
-    @property
-    def current_index(self) -> int:
-        with self._lock:
-            return self._cursor % len(self.api_keys) if self.api_keys else 0
-
-    def has_keys(self) -> bool:
-        with self._lock:
-            return any(i not in self._disabled for i in range(len(self.api_keys)))
 
     def record_usage(self, index: int, tokens: int) -> None:
         """Record tokens consumed by a completed request for TPM pacing."""
@@ -470,7 +457,7 @@ class RotatingOpenAIClient:
                     self._cursor = (index + 1) % len(self.api_keys)
                     return index, self.api_keys[index]
             if not active:
-                raise GeneralComputeError("All configured General Compute API keys are unavailable.")
+                raise GeneralComputeError("All configured LLM provider API keys are unavailable.")
             # All active keys are cooling down. Select the one that becomes
             # available first; the transport retry delay is applied separately.
             index = min(active, key=lambda item: self._cooldown_until.get(item, now))
@@ -499,11 +486,6 @@ class RotatingOpenAIClient:
                 self._cooldown_until.pop(index, None)
                 if self.api_keys and self._cursor == index:
                     self._cursor = (index + 1) % len(self.api_keys)
-
-    # Compatibility names retained for older local diagnostics.
-    kill_client = disable_key
-    blacklist_key = disable_key
-
 
 openai_rotating_client = RotatingOpenAIClient()
 
@@ -572,7 +554,7 @@ def _response_text(data: Any) -> Optional[str]:
 
 
 def _response_reasoning(data: Any) -> Optional[str]:
-    """Extract reasoning from General Compute or common compatible fields."""
+    """Extract reasoning from LLM provider or common compatible fields."""
     if not isinstance(data, dict):
         return None
     choices = data.get("choices") or []
@@ -639,7 +621,7 @@ def generate_content_with_retry(
     system_instruction: Any = None,
     **kwargs: Any,
 ) -> OpenAIResponseWrapper:
-    """Generate content through General Compute with bounded key rotation.
+    """Generate content through LLM provider with bounded key rotation.
 
     Authentication rejections do not consume the transient transport budget,
     so every configured credential can be tried. Rate limits put only the
@@ -777,13 +759,13 @@ def generate_content_with_retry(
                     last_kind = f"HTTP {status} authentication rejection"
                     continue
                 raise GeneralComputeError(
-                    f"General Compute request rejected with HTTP {status}.",
+                    f"LLM provider request rejected with HTTP {status}.",
                     retryable=False,
                 )
             if status in _RETRYABLE_STATUS_CODES or status >= 500:
                 delay = _retry_delay_seconds(response, transient_attempts)
                 if status == 429:
-                    # General Compute rate limits are per key and transient
+                    # LLM provider rate limits are per key and transient
                     # ("Tokens reserved for in-flight requests count toward this
                     # limit and are released as those requests complete"). Cool
                     # down only the rejected credential and let the round-robin
@@ -794,7 +776,7 @@ def generate_content_with_retry(
                 last_kind = f"HTTP {status} service response"
             elif status >= 400:
                 raise GeneralComputeError(
-                    f"General Compute request failed with HTTP {status}.",
+                    f"LLM provider request failed with HTTP {status}.",
                     retryable=False,
                 )
             else:
@@ -849,7 +831,7 @@ def generate_content_with_retry(
 
     _open_provider_circuit()
     raise GeneralComputeError(
-        f"General Compute request failed after {transient_attempts} attempts "
+        f"LLM provider request failed after {transient_attempts} attempts "
         f"({last_kind}).",
         retryable=True,
     )
@@ -902,7 +884,6 @@ class LLMClientProxy:
 
 
 genai_client = LLMClientProxy()
-get_genai_client = get_llm_client
 model_config: dict[str, Any] = {}
 if getattr(config, "SANDBOXED", False):
     model_config["system_instruction"] = (
@@ -1039,19 +1020,4 @@ def _validate_against(summary_text: str, section_names: list[str], *, strict: bo
     if wikilink_warnings:
         result["wikilink_warnings"] = wikilink_warnings
     return result
-
-
-def _local_fallback_embedding(texts: list[str]) -> list:
-    """Deterministic compatibility embeddings for the otherwise-unused API."""
-    fallback_embeddings = []
-    for text in texts:
-        hash_bytes = hashlib.md5(text.encode("utf-8")).digest()
-        vector = [(byte / 127.5) - 1.0 for byte in hash_bytes]
-        fallback_embeddings.append((vector * 48)[:768])
-    return fallback_embeddings
-
-
-def get_embeddings(texts: list[str]) -> list:
-    """Return local compatibility embeddings; use local_embeddings for search."""
-    return _local_fallback_embedding([text[:8000] for text in texts])
 

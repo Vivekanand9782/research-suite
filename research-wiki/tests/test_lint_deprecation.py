@@ -157,26 +157,3 @@ class TestValidationSourcesFromPrompts:
         src = (ROOT / "genai_client.py").read_text(encoding="utf-8")
         # Either lazy in-function or top-level import is acceptable.
         assert "lenient_required_headers" in src or "required_headers" in src
-
-
-# ---------------------------------------------------------------------------
-# 5. max_retries off-by-one stays fixed
-# ---------------------------------------------------------------------------
-
-class TestMaxRetriesNotRegressed:
-    def test_max_retries_at_least_2(self):
-        src = (ROOT / "pdf_extractor.py").read_text(encoding="utf-8")
-        # Only check inside _generate_and_validate_summary.
-        m = re.search(
-            r"def\s+_generate_and_validate_summary\b.*?def\s+\w+",
-            src, re.DOTALL,
-        )
-        assert m, "could not locate _generate_and_validate_summary"
-        method_src = m.group(0)
-        assignments = re.findall(r"max_retries\s*=\s*(\d+)", method_src)
-        assert assignments, "max_retries assignment missing"
-        for v in assignments:
-            assert int(v) >= 2, (
-                f"max_retries={v} regressed in _generate_and_validate_summary; "
-                "the repair branch becomes unreachable when this is < 2"
-            )

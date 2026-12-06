@@ -81,7 +81,6 @@ def _run_until_expansion_fails(tmp_path, monkeypatch, calls):
             "topic",
             output_dir=str(tmp_path),
             non_interactive=True,
-            run_synthesis=False,
             paper_search_mcp_enabled=False,
         )
 
@@ -127,7 +126,6 @@ def test_interrupted_run_resumes_from_checkpoints(tmp_path, monkeypatch):
         "topic",
         output_dir=str(tmp_path),
         non_interactive=True,
-        run_synthesis=False,
         paper_search_mcp_enabled=False,
     )
 

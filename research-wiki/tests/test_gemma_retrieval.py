@@ -514,8 +514,8 @@ def test_cli_gemma_returns_complete_evidence_json(monkeypatch):
     engine = RAGEngine.__new__(RAGEngine)
     hit = {"path": "raw/papers/test.md", "lines": "3-6", "full_context": "Complete evidence.", "semantic_score": 0.9}
     engine.query = lambda *args, **kwargs: RAGResponse(
-        query="test", answer="", hits=[hit], model="", retrieval_mode="evidence", intent="general",
-        retrieval_ms=1, synthesis_ms=0, total_ms=1, grounding_ok=True, grounding_confidence=1,
+        query="test", answer="", hits=[hit], model="", intent="general",
+        retrieval_ms=1, synthesis_ms=0, total_ms=1,
         verified_entities=[], unsupported_entities=[], invalid_citations=[])
     monkeypatch.setattr("query.RAGEngine", lambda **kwargs: engine)
     import contextlib
