@@ -42,6 +42,25 @@ Research Wiki is the local RAG component in the Paper Agent repository. It inges
 
 ### 1. Installation
 
+Research Wiki search requires **SQLite 3.43.0 or newer** for the FTS5 `contentless_delete`
+option used by the raw passage index. Check the SQLite version used by the Python
+interpreter in your environment; the version of the standalone `sqlite3` command
+doesn't determine what Python uses:
+
+```bash
+python -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
+If the version is too old, use a Python build linked to a newer SQLite. For example,
+with [uv](https://docs.astral.sh/uv/), replace the virtual environment creation and
+activation commands below with:
+
+```bash
+uv venv --seed --managed-python --python 3.12 .venv
+source .venv/bin/activate
+python -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
 ```bash
 git clone https://github.com/Vivekanand9782/paper-downloader.git
 cd paper-downloader
@@ -309,7 +328,8 @@ prefilter below and restores the unconditional phrase regex), and
 `mode=evidence` is the preferred mode for research-paper drafting because it searches exact
 passages through the persistent local raw-paper index while retaining line-level provenance. It
 does not claim literature-wide exhaustiveness: `--exhaustive` means all positive matches in this
-indexed corpus only. If SQLite FTS5 is unavailable or the index cannot be built, the engine falls
+indexed corpus only. Search rejects SQLite versions older than 3.43.0 at startup. On a
+supported version, if FTS5 is unavailable or the index cannot be built, the engine falls
 back to the legacy full raw-paper scan. Results must still be screened for study design,
 biological role, and evidence strength.
 

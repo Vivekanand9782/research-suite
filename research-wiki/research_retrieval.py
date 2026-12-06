@@ -53,6 +53,7 @@ PHRASE_PREFILTER_ENABLED = os.environ.get(
 
 RAW_PASSAGE_INDEX_VERSION = 4
 RAW_PASSAGE_INDEX_FILENAME = "raw_passage_index.sqlite3"
+MINIMUM_PASSAGE_SQLITE_VERSION = (3, 43, 0)
 EXTRACTION_FIDELITY_MANIFEST_FILENAME = "extraction_fidelity_manifest.json"
 EXTRACTION_FIDELITY_POLICIES = ("strict", "annotate", "off")
 RAW_PASSAGE_CANDIDATE_LIMIT = max(
@@ -1038,10 +1039,27 @@ def _quality_metadata(
     return stub, source_kind, max(0.0, round(quality, 3)), flags
 
 
+class UnsupportedSQLiteVersion(RuntimeError):
+    """The Python SQLite runtime is too old for the passage index."""
+
+
+def require_passage_sqlite() -> None:
+    """Check the SQLite library used by Python, not the sqlite3 shell."""
+    if sqlite3.sqlite_version_info < MINIMUM_PASSAGE_SQLITE_VERSION:
+        minimum = ".".join(map(str, MINIMUM_PASSAGE_SQLITE_VERSION))
+        raise UnsupportedSQLiteVersion(
+            f"Research Wiki search requires SQLite {minimum} or newer "
+            f"(FTS5 contentless_delete); Python is using SQLite {sqlite3.sqlite_version}. "
+            "Use a Python build with a newer SQLite, such as uv-managed Python 3.12, "
+            "and recreate your virtual environment."
+        )
+
+
 class FullTextSearch:
     """BM25 wiki retrieval plus query-time raw-paper passage ranking."""
 
     def __init__(self, wiki_folder: str = "wiki"):
+        require_passage_sqlite()
         self.wiki_folder = Path(wiki_folder).expanduser().resolve()
         self.project_root = self.wiki_folder.parent
         self.raw_root = self.project_root / "raw" / "papers"
