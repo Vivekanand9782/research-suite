@@ -223,6 +223,8 @@ def _provider_for_url(base_url: str) -> str | None:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
         raise ValueError("Invalid LLM base URL")
     provider = _PROVIDER_HOSTS.get(parsed.hostname)
+    if parsed.scheme == "http" and provider not in {None, "ollama"}:
+        raise ValueError("Cloud LLM provider endpoints require HTTPS")
     if provider == "ollama" and parsed.port != 11434:
         return None
     return provider

@@ -96,6 +96,26 @@ def test_ambiguous_base_url_is_rejected_before_selecting_credentials():
             llm_config.get_request_credentials()
 
 
+@pytest.mark.parametrize("provider", ["openai", "general_compute", "deepseek"])
+def test_cloud_provider_rejects_plaintext_before_selecting_credentials(provider):
+    preset = llm_config.PROVIDER_PRESETS[provider]
+    env = {
+        "LLM_BASE_URL": preset["base_url"].replace("https:", "http:", 1),
+        preset["env_key_names"][0]: "cloud-fixture",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        with pytest.raises(ValueError, match="require HTTPS"):
+            llm_config.get_request_credentials()
+
+
+def test_local_ollama_allows_http_credentials():
+    env = {"LLM_BASE_URL": "http://localhost:11434/v1", "OLLAMA_API_KEY": "local-fixture"}
+    with patch.dict(os.environ, env, clear=True):
+        assert llm_config.get_request_credentials() == (
+            "http://localhost:11434/v1/chat/completions", ["local-fixture"],
+        )
+
+
 def test_default_model_and_provider_resolution():
     with patch.dict(os.environ, {}, clear=True):
         assert llm_config.get_provider() == "general_compute"
