@@ -30,6 +30,9 @@ flowchart TD
 
 ### 1. Installation
 
+Research Wiki search requires Python's built-in `sqlite3` to use **SQLite 3.43.0 or newer**.
+See [the Research Wiki installation instructions](research-wiki/README.md#1-installation) to check or update your runtime.
+
 ```bash
 git clone https://github.com/Vivekanand9782/paper-downloader.git
 cd paper-downloader

@@ -32,6 +32,7 @@ def test_phrase_or_proximity_sliding_window_accuracy():
     assert RAGEngine._phrase_or_proximity(text_three, ["alpha", "beta", "gamma"], window=200) is True
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_intent_classification_precompiled_patterns(tmp_path):
     """Verify intent classification accurately handles deep-dive, survey, and mechanistic queries."""
     (tmp_path / "raw" / "papers").mkdir(parents=True)
@@ -64,6 +65,7 @@ def test_intent_classification_precompiled_patterns(tmp_path):
     assert author is None
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_query_decomposition():
     """Verify query decomposition splits multi-topic and comparative queries."""
     engine = RAGEngine()

@@ -15,6 +15,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -67,6 +69,7 @@ def _fingerprint(results):
     ]
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_phrase_prefilter_is_result_equivalent(tmp_path, monkeypatch):
     """Prefilter ON must yield identical ranking + scores to prefilter OFF."""
     import research_retrieval as rr
@@ -85,6 +88,7 @@ def test_phrase_prefilter_is_result_equivalent(tmp_path, monkeypatch):
     assert _fingerprint(on) == _fingerprint(off)
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_phrase_prefilter_is_equivalent_in_hybrid_mode(tmp_path, monkeypatch):
     """Hybrid mode (uncached) is also equivalent under the prefilter."""
     import research_retrieval as rr
@@ -99,6 +103,7 @@ def test_phrase_prefilter_is_equivalent_in_hybrid_mode(tmp_path, monkeypatch):
     assert _fingerprint(on) == _fingerprint(off)
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_phrase_prefilter_skips_regex_for_impossible_documents(tmp_path, monkeypatch):
     """With the prefilter on, the phrase regex runs strictly fewer times."""
     import research_retrieval as rr
@@ -132,6 +137,7 @@ def test_phrase_prefilter_skips_regex_for_impossible_documents(tmp_path, monkeyp
     assert on_calls < off_calls
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_query_plan_exposes_aligned_phrase_tokens(tmp_path):
     """Every plan phrase has an aligned tokenised entry used by the prefilter."""
     search = _build_search(tmp_path)
