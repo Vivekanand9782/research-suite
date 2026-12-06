@@ -67,9 +67,12 @@ dev = [
 paper-agent = "src.main:main"
 
 [project.urls]
-"Homepage" = "https://github.com/Vivekanand9782/paper-downloader"
-"Repository" = "https://github.com/Vivekanand9782/paper-downloader"
-"Bug Tracker" = "https://github.com/Vivekanand9782/paper-downloader/issues"
+"Homepage" = "https://github.com/Vivekanand9782/research-suite"
+"Repository" = "https://github.com/Vivekanand9782/research-suite"
+"Bug Tracker" = "https://github.com/Vivekanand9782/research-suite/issues"
+
+[tool.setuptools]
+py-modules = ["llm_config"]
 
 [tool.setuptools.packages.find]
 where = ["."]

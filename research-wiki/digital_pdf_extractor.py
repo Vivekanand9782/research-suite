@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import pdfplumber
 import pymupdf
@@ -686,8 +686,6 @@ def _extract_ruled_tables(pg: pymupdf.Page, ppg, spans: List[dict], pw: float, p
                 ]
                 # Use horizontal rows of sub_tb and merge any phantom col sliced by outer line (where col ends & next col have overlapping/joined words).
                 sub_hdr, sub_rows, _, _ = _grid_from_pdfplumber_table(sub_tb, sub_spans, horizontal_rules_y, pg, [])
-                # Also filter out outer rows that exclusively overlap nested_box, keeping outer rows cleanly!
-                outer_lines_y = sorted({round(r.bbox[1], 1) for r in tb.rows})
                 # Compute outer 3 column boundaries strictly from row 0 (ignoring nested inner rows)!
                 row0_cells = [tuple(float(v) for v in c) for c in tb.rows[0].cells if c is not None]
                 row0_uniq = []
@@ -2074,12 +2072,6 @@ def _finalize_single_page(
         logger.debug("%s p.%d suppressed %d clipped XObject chars", doc_name, pno, clip_delta)
 
     return PageDiagnostic(pno, "clean", "", f"clip_delta={clip_delta}" if clip_delta > 250 else ""), f"<!-- pdf_page: {pno} status=clean -->\n\n{body}", end_in_refs
-
-
-def _extract_single_page(doc: pymupdf.Document, pdoc, page_idx: int) -> Tuple[PageDiagnostic, str]:
-    state = _prepare_single_page(doc, pdoc, page_idx)
-    diag, chunk, _ = _finalize_single_page(state, doc_name=doc.name)
-    return diag, chunk
 
 
 def _summarize_flags(flagged: List[Dict[str, Any]]) -> str:

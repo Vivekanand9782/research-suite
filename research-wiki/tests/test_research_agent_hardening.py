@@ -9,8 +9,6 @@ from research_agent import agent, wiki_tools
 
 @pytest.fixture(autouse=True)
 def isolated_corpus(tmp_path, monkeypatch):
-    from research_retrieval import FullTextSearch
-
     wiki = tmp_path / "wiki"
     (wiki / "sources").mkdir(parents=True)
     (wiki / "sources" / "sample.md").write_text(
@@ -19,7 +17,7 @@ def isolated_corpus(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(agent, "HERE", tmp_path)
     monkeypatch.setattr(wiki_tools, "WIKI_DIR", wiki)
-    monkeypatch.setattr(wiki_tools, "_SEARCH", FullTextSearch(str(wiki)))
+    monkeypatch.setattr(wiki_tools, "_SEARCH", None)
 
 
 def test_refresh_raw_citation_graph_matches_only_unambiguous_edges(tmp_path, monkeypatch):
@@ -153,7 +151,7 @@ def test_citation_cli_validation(capsys, args, message):
     assert message in capsys.readouterr().err
 
 
-def test_agent_local_deterministic_listing_and_session(tmp_path, monkeypatch):
+def test_agent_local_deterministic_listing_and_session(tmp_path, monkeypatch, requires_passage_sqlite):
     monkeypatch.setattr("socket.socket.connect", lambda *args, **kwargs: pytest.fail("network access"))
     result = agent.run("seed dormancy", top_k=3, quiet=True)
     assert "# Results for: seed dormancy" in result

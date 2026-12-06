@@ -26,7 +26,6 @@ import json
 import re
 import sys
 import time
-import traceback
 from collections import defaultdict
 from pathlib import Path
 

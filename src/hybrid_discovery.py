@@ -11,12 +11,10 @@ import os
 import re
 import logging
 from typing import List, Dict, Tuple, Optional, Sequence, Union, Mapping
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
 import enricher
 import parser as paper_parser
 import title_ranker
@@ -71,7 +69,10 @@ class HybridDiscovery:
         self,
         max_workers: int = 10,
         network_workers: Optional[int] = None,
+        *,
+        contact_email: Optional[str] = None,
     ):
+        self.contact_email = contact_email
         # ``max_workers`` is intentionally reserved for LLM ranking. Production
         # launches one pipeline per General Compute key, so raising it would
         # oversubscribe the key pool. Network-only stages use an independent,
@@ -484,7 +485,7 @@ Rules:
             try:
                 papers = search_papers(query, max_results=20)
                 return idx, query, papers or []
-            except Exception as e:
+            except Exception:
                 return idx, query, []
 
         with ThreadPoolExecutor(max_workers=self.network_workers) as executor:
@@ -544,7 +545,10 @@ Rules:
         def _search(index_query):
             index, query = index_query
             try:
-                return index, query, search_scholarly(query, max_results=scholarly_limit)
+                contact_options = {"email": self.contact_email} if self.contact_email else {}
+                return index, query, search_scholarly(
+                    query, max_results=scholarly_limit, **contact_options
+                )
             except Exception as exc:
                 print(f"  [!] Open scholarly search failed for query {index}: {type(exc).__name__}")
                 return index, query, []
@@ -616,6 +620,7 @@ Rules:
                 max_workers=min(
                     self.network_workers, config.PAPER_SEARCH_MCP_MAX_WORKERS
                 ),
+                contact_email=self.contact_email,
             )
             papers = adapter.search_queries(queries)
             self._paper_search_mcp_report = dict(adapter.last_report)
@@ -2553,6 +2558,7 @@ Rules:
                 max_workers=self.network_workers,
                 skip_abstract=False,
                 overwrite=True,
+                contact_email=self.contact_email,
             )
 
             # Re-read enriched papers, then deduplicate again because enrichment

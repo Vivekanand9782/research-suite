@@ -938,7 +938,7 @@ def adjudicate_citation(conn, parsed, bib_entries, db_rows, doi_cache, online, m
         return {'status': 'MISSING_BIB', 'label': cite_label,
                 'note': 'in-text citation has no companion-bib entry'}
     # Prefer the bib hit whose canonical record best supports verification.
-    best, best_key = None, None
+    best = None
     for key, b in bib_hits:
         doi_status, canon_title = check_doi_liveness(b.get('doi', ''), b.get('title', ''), doi_cache, online)
         ev = find_local_evidence(b, db_rows)
@@ -968,7 +968,7 @@ def adjudicate_citation(conn, parsed, bib_entries, db_rows, doi_cache, online, m
             cand['tier'] = max(e['score'] for e in full)
         cand.update({'bib_key': key, 'bib': b, 'doi_status': doi_status})
         if best is None or cand['rank'] > best['rank']:
-            best, best_key = cand, key
+            best = cand
     if best['status'] in ('DOI_OK', 'DOI_UNKNOWN'):
         ov, path, snippet = ground_sentence_in_paths(conn, CURRENT_SENTENCE[0], best.get('paths', []))
         n_words = len(set(content_words(CURRENT_SENTENCE[0])))

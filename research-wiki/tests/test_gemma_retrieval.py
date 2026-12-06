@@ -100,6 +100,7 @@ def test_stub_demotion_in_semantic_and_hybrid_results(index, path, section):
 
 
 @pytest.mark.parametrize("lambda_rel", [0.70, 0.80, 1.0])
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_mmr_drops_duplicate_corpus_passages_with_distinct_keys(tmp_path, lambda_rel):
     from rag_engine import RAGEngine
 
@@ -448,6 +449,7 @@ def test_helper_protocol_and_process_cleanup(tmp_path, bad_response):
     assert worker.process.poll() is not None
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_gemma_api_cannot_generate_answers(tmp_path):
     from rag_engine import RAGEngine
 
@@ -461,6 +463,7 @@ def test_gemma_api_cannot_generate_answers(tmp_path):
         lexical.query("test", stream_callback=lambda _: None)
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_gemma_runs_through_evidence_pipeline_without_synthesis(index, tmp_path, monkeypatch):
     from rag_engine import RAGEngine
 
@@ -545,6 +548,7 @@ def test_warm_reader_refuses_external_vector_deletion(index):
         index.rerank("introduced DNA", [])
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_engine_reuses_gemma_retriever_and_close_releases_observer(index, tmp_path, monkeypatch):
     from rag_engine import RAGEngine
 
