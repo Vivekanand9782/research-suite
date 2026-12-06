@@ -1883,66 +1883,7 @@ def _get_latest_mirrors() -> dict[str, tuple[tuple[str, bool], ...]]:
 # ── Sci-Hub ──────────────────────────────────────────────────────────────────
 
 def _try_scihub(doi: str, output_path: str) -> tuple[bool, str | None]:
-    """Attempt Sci-Hub mirrors with direct storage node fetch and HTML embed extraction."""
-    if not doi:
-        return False, None
-
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Referer": "https://sci-hub.kvnp.top/",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
-    }
-
-    try:
-        session = _get_session()
-    except Exception:
-        return False, None
-
-    # 1. Direct PDF node fetch from primary CDN
-    direct_urls = [
-        f"https://sci.bban.top/pdf/{doi}.pdf",
-    ]
-    for d_url in direct_urls:
-        _raise_if_cancelled()
-        try:
-            resp = _safe_get(session, d_url, headers=headers, timeout=12, stream=True)
-            if resp and int(resp.status_code) == 200:
-                ct = resp.headers.get("Content-Type", "").lower()
-                cd = resp.headers.get("Content-Disposition", "").lower()
-                if "application/pdf" in ct or cd.endswith(".pdf"):
-                    ok, err = _save_pdf_from_response(resp, output_path, pdf_url=d_url)
-                    if ok:
-                        return True, "SciHub (Direct Node)"
-        except Exception:
-            pass
-
-    # 2. Try HTML viewer mirrors and parse <iframe/embed/a> src
-    mirrors = _get_latest_mirrors().get("scihub", SCIHUB_MIRRORS)
-    for base_url, _ in mirrors:
-        _raise_if_cancelled()
-        if "bban.top" in base_url:
-            continue
-        viewer_url = f"{base_url}/{urllib.parse.quote(doi, safe='')}"
-        try:
-            resp = _safe_get(session, viewer_url, headers=headers, timeout=10)
-            if resp and int(resp.status_code) == 200:
-                html = resp.text
-                m = re.search(r'(?:src|href|location\.href)\s*=\s*[\'"]([^\'"<>]+\.pdf[^\'"<>]*)[\'"]', html, re.I)
-                if m:
-                    pdf_url = m.group(1).replace(r"\/", "/")
-                    if pdf_url.startswith("//"):
-                        pdf_url = "https:" + pdf_url
-                    elif pdf_url.startswith("/"):
-                        pdf_url = base_url + pdf_url
-                    
-                    pdf_resp = _safe_get(session, pdf_url, headers=headers, timeout=15, stream=True)
-                    if pdf_resp and int(pdf_resp.status_code) == 200:
-                        ok, err = _save_pdf_from_response(pdf_resp, output_path, pdf_url=pdf_url)
-                        if ok:
-                            return True, "SciHub"
-        except Exception:
-            pass
-
+    """Inert, fail-closed compatibility shim; Sci-Hub downloads were removed."""
     return False, None
 
 def fetch_pdf_from_mcp(doi, title, output_path):
@@ -2512,10 +2453,9 @@ def _download_pdf_impl(entry, output_path):
                 (fetch_pdf_from_biorxiv, (target_doi, output_path)),
                 (fetch_pdf_from_ncbi, (target_doi, output_path)),
                 (fetch_pdf_from_core, (target_doi, output_path)),
-                # Shadow library: Sci-Hub (sci-hub.ren — best live mirror);
-                # concurrency-capable mirrors use full cascade, fragile ones
-                # fall back to headers-only to avoid rate-limit bans.
-                (_try_scihub, (target_doi, output_path)),
+                # Legal/open-only policy: the shadow-library cascade
+                # (Sci-Hub/SciNet/LibGen/Anna's Archive) has been removed.
+                # The _try_* compatibility shims remain inert and fail closed.
                 (fetch_pdf_via_biblio, (target_doi, output_path)),
             )
             for fetcher, args in providers:

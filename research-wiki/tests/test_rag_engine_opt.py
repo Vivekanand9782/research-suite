@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 
+pytestmark = pytest.mark.usefixtures("requires_passage_sqlite")
+
+
 def _build_tiny_index(tmp_path):
     """Build a real (tiny) wiki + raw passage index under tmp_path."""
     import research_retrieval as rr

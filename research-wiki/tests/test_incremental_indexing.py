@@ -9,6 +9,9 @@ import pytest
 from research_retrieval import FullTextSearch, RAW_PASSAGE_INDEX_VERSION
 
 
+pytestmark = pytest.mark.usefixtures("requires_passage_sqlite")
+
+
 def _setup_corpus(tmp_path: Path) -> tuple[FullTextSearch, Path, Path]:
     """Create a test wiki and raw papers folder with initial test files."""
     wiki = tmp_path / "wiki"
