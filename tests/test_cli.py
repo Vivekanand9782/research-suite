@@ -4,6 +4,8 @@ import socket
 import subprocess
 import sys
 import types
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -133,6 +135,11 @@ def test_download_distinguishes_offline_from_unavailable(
         sys, "argv", [str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output)]
     )
     resolver_calls = []
+    if resolver_status == "timeouts":
+        def timeout_lookup(*args, **kwargs):
+            raise TimeoutError("title resolver timed out")
+
+        monkeypatch.setattr(urllib.request, "urlopen", timeout_lookup)
     if resolver_status is not None:
         original_send = requests.Session.send
 
@@ -167,6 +174,46 @@ def test_download_distinguishes_offline_from_unavailable(
     assert report["status"] == ("error" if is_offline else "partial")
     assert record["status"] == ("error" if is_offline else "unavailable")
     assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) == is_offline
+
+
+def test_title_only_offline_download_is_not_cached_as_unavailable(
+    offline_dns, tmp_path, monkeypatch
+):
+    source = tmp_path / "papers.md"
+    source.write_text("## Example paper about soil carbon\n", encoding="utf-8")
+    output = tmp_path / "pdfs"
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(paper_main.config, "SOURCE_TITLES_WORKBOOK", str(tmp_path / "titles.xlsx"))
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output),
+    ])
+    monkeypatch.setenv("PAPER_AGENT_UNAVAILABLE_RETRY_DAYS", "30")
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_pdf_from_google_scholar", lambda *a: (False, None))
+
+    with pytest.raises(SystemExit, match="download: Network error"):
+        paper_main.main()
+
+    manifest_path = output / "download_manifest.json"
+    record, = json.loads(manifest_path.read_text())["papers"].values()
+    assert record["status"] == "error"
+    assert "resolver_policy_version" not in record
+    assert {"api.crossref.org", "api.semanticscholar.org", "api.openalex.org"} <= set(offline_dns)
+
+    original_urlopen = urllib.request.urlopen
+
+    def urlopen(request, **kwargs):
+        if request.host == "api.crossref.org":
+            raise urllib.error.HTTPError(request.full_url, 404, "Not found", {}, None)
+        return original_urlopen(request, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    paper_main.main()
+    report = json.loads((tmp_path / "download_report.json").read_text())
+    record, = json.loads(manifest_path.read_text())["papers"].values()
+    assert report["scheduled"] == 1
+    assert report["status"] == "partial"
+    assert record["status"] == "unavailable"
+    assert record["attempt_count"] == 2
 
 
 def test_enrich_forwards_documented_options(monkeypatch):
