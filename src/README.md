@@ -190,16 +190,9 @@ Execute `python3 main.py <command> --help` for specific argument details.
 
 Create a `.env` file in the root directory. This file is git-ignored and contains private API credentials. Key lists can be configured as comma-separated values for round-robin rotation.
 
-### 🔄 Shifting LLM Providers (Bluesminds API vs. Vertex AI)
-By default, if `BLUESMINDS_API_KEYS` (or `BLUESMINDS_API_KEY`, `OPENAI_API_KEYS`, `OPENAI_API_KEY`) is defined in `paper_agent/.env`, the pipeline automatically routes all LLM completions to the Bluesminds API proxy using the configured rotating keys and the model defined by `BLUESMINDS_MODEL` (defaulting to `gpt-5.5`).
+### Switching LLM providers
 
-If you want to shift back to using **Google Vertex AI (genai)** in the future:
-1. Comment out or delete the `BLUESMINDS_API_KEYS` and `BLUESMINDS_API_KEY` variables in `paper_agent/.env`.
-2. Ensure your local environment is authenticated with Google Cloud Platform Application Default Credentials (ADC):
-   ```bash
-   gcloud auth application-default login
-   ```
-3. The pipeline will automatically detect the absence of the Bluesminds keys and fall back to calling Vertex AI directly under the model configured in `config.AI_MODEL` (e.g., `gemini-3.5-flash`).
+General Compute is the default. Set `LLM_PROVIDER=openai` to use `OPENAI_API_KEY`, or select another preset and set that provider's own key variables. A key for a different provider is never used as a fallback. For an unlisted endpoint, set `LLM_PROVIDER=custom`, `LLM_BASE_URL`, and `LLM_API_KEYS` (or `LLM_API_KEY`). A base URL that does not match the selected preset is treated as custom, so it does not receive the preset's keys. Restart running clients after changing providers.
 
 ### .env Schema Example
 ```env

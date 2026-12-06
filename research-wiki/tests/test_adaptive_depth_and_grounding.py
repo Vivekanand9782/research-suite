@@ -98,6 +98,7 @@ def test_adaptive_top_k_mapping():
     assert rag_engine.RAGEngine._adaptive_top_k("unknown_intent") == 8
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_adaptive_intent_depths_on_fixture(tmp_path):
     """Adaptive retrieval honors intent depth caps on a real index."""
     engine = _engine_for(tmp_path)
@@ -117,6 +118,7 @@ def test_adaptive_intent_depths_on_fixture(tmp_path):
     assert 1 <= len(general_hits) <= 8
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_adaptive_result_is_prefix_of_explicit(tmp_path):
     """Adaptive output must be a strict prefix of the explicit top-15 ranking."""
     rag_engine = pytest.importorskip("rag_engine")
@@ -152,6 +154,7 @@ def test_truncate_weak_tail_unit():
     assert len(truncate([_hit(0.10)])) == 1
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_explicit_top_k_never_truncated(tmp_path):
     """Explicit top_k keeps exact-count behavior (no truncation surprises)."""
     engine = _engine_for(tmp_path)
@@ -248,6 +251,7 @@ def test_check_grounding_strict_envelope(tmp_path):
     assert strict["ok"] is False
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_engine_check_grounding_method_uses_own_wiki_dir(tmp_path):
     rag_engine = pytest.importorskip("rag_engine")
     wiki = _grounding_wiki(tmp_path)

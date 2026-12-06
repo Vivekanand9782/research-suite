@@ -6,15 +6,14 @@ background-process cleanup that kills proc_* jobs on session handoff.
 """
 import os
 import sys
-import subprocess
+from pathlib import Path
 
-HERE = "/Users/vivekanandsirohi/Desktop/antigravity/research-wiki"
+from launcher_env import build_driver_env
+
+HERE = Path(__file__).resolve().parent
 LOG = os.path.join(HERE, "driver.detached.log")
 
-env = os.environ.copy()
-if "HCNSEC_KEYS" not in env:
-    # Read from environment or local .env if configured
-    env["HCNSEC_KEYS"] = os.environ.get("HCNSEC_KEYS", "")
+env = build_driver_env(HERE)
 
 # Double-fork: the child forks again so we detach fully from this terminal.
 try:
@@ -47,4 +46,4 @@ os.chdir(HERE)
 sys.stdin = open(os.devnull)
 sys.stdout = open(LOG, "a")
 sys.stderr = open(LOG, "a")
-os.execvp("bash", ["bash", os.path.join(HERE, "driver.sh")])
+os.execvpe("bash", ["bash", os.path.join(HERE, "driver.sh")], env)

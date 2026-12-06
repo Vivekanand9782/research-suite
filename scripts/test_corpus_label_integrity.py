@@ -17,7 +17,6 @@ No test touches the network: Crossref is exercised through injected
 responses, and the corpus audit runs against temporary fixtures.
 """
 
-import os
 import sqlite3
 import sys
 import tempfile

@@ -90,50 +90,44 @@ def main():
         base_url = args.base_url or preset.get("base_url", "")
         if base_url:
             updates["LLM_BASE_URL"] = base_url
-            updates["GENERAL_COMPUTE_BASE_URL"] = base_url
-            updates["AEROLINK_BASE_URL"] = base_url
-            updates["HCN_SEC_BASE_URL"] = base_url
-            updates["OPENAI_API_BASE"] = base_url
         if not args.model and "default_model" in preset:
             updates["LLM_MODEL"] = preset["default_model"]
-            updates["GENERAL_COMPUTE_MODEL"] = preset["default_model"]
-            updates["AEROLINK_MODEL"] = preset["default_model"]
-            updates["HCN_SEC_MODEL"] = preset["default_model"]
             updates["FILTER_MODEL"] = preset["default_model"]
 
     if args.model:
         updates["LLM_MODEL"] = args.model
         # Keep legacy aliases in sync so external CLIs reading those also pick it up
-        updates["GENERAL_COMPUTE_MODEL"] = args.model
-        updates["AEROLINK_MODEL"] = args.model
-        updates["HCN_SEC_MODEL"] = args.model
         updates["FILTER_MODEL"] = args.model
         updates["AI_MODEL"] = args.model
         updates["RAG_MODEL"] = args.model
         updates["RESEARCH_AGENT_MODEL"] = args.model
-        updates["OPENAI_MODEL"] = args.model
 
     if args.long_context_model:
         updates["LLM_LONG_CONTEXT_MODEL"] = args.long_context_model
-        updates["GENERAL_COMPUTE_LONG_CONTEXT_MODEL"] = args.long_context_model
 
     if args.filter_model:
         updates["LLM_FILTER_MODEL"] = args.filter_model
         updates["FILTER_MODEL"] = args.filter_model
 
-    if args.base_url:
-        updates["LLM_BASE_URL"] = args.base_url
-        updates["GENERAL_COMPUTE_BASE_URL"] = args.base_url
-        updates["AEROLINK_BASE_URL"] = args.base_url
-        updates["HCN_SEC_BASE_URL"] = args.base_url
-        updates["OPENAI_API_BASE"] = args.base_url
+    if args.base_url is not None:
+        updates["LLM_BASE_URL"] = args.base_url.strip()
+        try:
+            url_provider = llm_config.get_provider_for_base_url(updates["LLM_BASE_URL"])
+        except ValueError as exc:
+            parser.error(str(exc))
+        if not args.provider:
+            updates["LLM_PROVIDER"] = url_provider or "custom"
 
+    key_name = None
     if args.keys:
-        updates["LLM_API_KEYS"] = args.keys
-        updates["GENERAL_COMPUTE_API_KEYS"] = args.keys
-        updates["AEROLINK_API_KEYS"] = args.keys
-        updates["HCN_SEC_API_KEYS"] = args.keys
-        updates["JUSTWOKER_API_KEY"] = args.keys.split(",")[0]
+        try:
+            provider = llm_config.get_provider(
+                {**llm_config.os.environ, **updates}, require_valid_endpoint=True,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+        key_name = llm_config.get_api_key_names(provider)[0]
+        updates[key_name] = args.keys
 
     if updates:
         if not args.no_save:
@@ -145,7 +139,7 @@ def main():
             print("✅ Applied in-memory configuration (not saved to .env):")
 
         for k, v in updates.items():
-            print(f"   {k} = {v}")
+            print(f"   {k} = {'[redacted]' if k == key_name else v}")
         print()
 
     print_status()

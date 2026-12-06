@@ -10,6 +10,9 @@ import pytest
 from rag_engine import ClaimVerificationResult, RAGEngine
 
 
+pytestmark = pytest.mark.usefixtures("requires_passage_sqlite")
+
+
 def _setup_verification_corpus(tmp_path: Path) -> tuple[RAGEngine, Path]:
     """Create isolated test workspace for claim verification."""
     wiki = tmp_path / "wiki"
