@@ -28,6 +28,8 @@ import sys
 from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 
+from network_failures import NetworkUnavailable, is_connection_failure
+
 # Load local Paper Agent settings first, then the workspace root. Explicit process values win.
 _PAPER_AGENT_ROOT = Path(__file__).resolve().parents[1]
 if (_PAPER_AGENT_ROOT / "research-wiki").is_dir() or (
@@ -139,6 +141,10 @@ class GeneralComputeError(RuntimeError):
 # Paper Agent callers import LLMClientError (title_ranker.py, tests). HCN SEC
 # client raises GeneralComputeError; the alias keeps both names working.
 LLMClientError = GeneralComputeError
+
+
+class _ProviderConnectionError(GeneralComputeError, NetworkUnavailable):
+    """A connection could not be established with General Compute."""
 
 
 class _ProviderCircuitOpen(GeneralComputeError):
@@ -966,6 +972,11 @@ def generate_content_with_retry(
             # A stale keep-alive socket can make every retry fail identically.
             # Recreate this worker's Session before the next attempt.
             _reset_http_session()
+            if is_connection_failure(exc):
+                raise _ProviderConnectionError(
+                    "Could not connect to General Compute; check your network, DNS, or proxy settings.",
+                    category="transport",
+                ) from exc
             last_kind = f"transport error ({type(exc).__name__})"
         except (TypeError, ValueError):
             last_kind = "invalid response"

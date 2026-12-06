@@ -5,6 +5,7 @@ import argparse
 import concurrent.futures
 import html as html_lib
 import xml.etree.ElementTree as ET
+import urllib.error
 import urllib.request
 import urllib.parse
 import time
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 import config
+from network_failures import SearchReachability, is_connection_failure
 from paper_utils import normalize_doi, normalize_title, stable_paper_key
 
 # Subsystem modules
@@ -59,6 +61,9 @@ from async_utils import (
 )
 
 _MAX_URL_CANDIDATES = _int_env("PAPER_AGENT_MAX_URL_CANDIDATES", 4)
+DOWNLOAD_NETWORK_ERROR = (
+    "Network error: could not reach multiple PDF resolvers; check your network and DNS settings."
+)
 
 from ssrf_policy import (
     UnsafeURLError,
@@ -213,6 +218,24 @@ def _titles_match(a, b):
     return len(shorter) >= 25 and shorter in longer
 
 
+def _read_doi_lookup_json(url, headers=None):
+    request = urllib.request.Request(url, headers=headers or {})
+    failures = getattr(_download_state, "connection_failures", None)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if failures is not None:
+                _download_state.resolver_responded = True
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError:
+        if failures is not None:
+            _download_state.resolver_responded = True
+        raise
+    except Exception as exc:
+        if failures is not None and is_connection_failure(exc):
+            failures.add(urllib.parse.urlsplit(url).hostname)
+        raise
+
+
 def fetch_doi_from_crossref(title, authors=None):
     title = _clean_title(title)
     if not title or title == "N/A": return None
@@ -225,15 +248,13 @@ def fetch_doi_from_crossref(title, authors=None):
     email = _download_contact_email() or config.DEFAULT_EMAIL
     try:
         headers = {'User-Agent': f'BibParser/1.0 (mailto:{email})'}
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            items = data.get('message', {}).get('items', [])
-            if items:
-                best_match = items[0]
-                match_title = best_match.get('title', [''])[0]
-                if _titles_match(title, match_title):
-                    return best_match.get('DOI')
+        data = _read_doi_lookup_json(url, headers=headers)
+        items = data.get('message', {}).get('items', [])
+        if items:
+            best_match = items[0]
+            match_title = best_match.get('title', [''])[0]
+            if _titles_match(title, match_title):
+                return best_match.get('DOI')
     except Exception: pass
     return None
 
@@ -247,15 +268,13 @@ def fetch_doi_from_semantic_scholar(title, authors=None):
     encoded_query = urllib.parse.quote(query)
     url = f"https://api.semanticscholar.org/graph/v1/paper/search?query={encoded_query}&limit=1&fields=title,externalIds"
     try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            items = data.get('data', [])
-            if items:
-                best_match = items[0]
-                match_title = best_match.get('title', '')
-                if _titles_match(title, match_title):
-                    return best_match.get('externalIds', {}).get('DOI')
+        data = _read_doi_lookup_json(url)
+        items = data.get('data', [])
+        if items:
+            best_match = items[0]
+            match_title = best_match.get('title', '')
+            if _titles_match(title, match_title):
+                return best_match.get('externalIds', {}).get('DOI')
     except Exception: pass
     return None
 
@@ -272,17 +291,15 @@ def fetch_doi_from_openalex(title, authors=None):
     # Rotate api_key across configured OpenAlex keys (each rated ~1000 req/day).
     url = _openalex_url_with_key(url)
     try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            results = data.get('results', [])
-            if results:
-                best_match = results[0]
-                match_title = best_match.get('display_name', '')
-                if _titles_match(title, match_title):
-                    doi_url = best_match.get('doi')
-                    if doi_url:
-                        return doi_url.replace("https://doi.org/", "")
+        data = _read_doi_lookup_json(url)
+        results = data.get('results', [])
+        if results:
+            best_match = results[0]
+            match_title = best_match.get('display_name', '')
+            if _titles_match(title, match_title):
+                doi_url = best_match.get('doi')
+                if doi_url:
+                    return doi_url.replace("https://doi.org/", "")
     except Exception: pass
     return None
 
@@ -2306,14 +2323,23 @@ def fetch_pdf_via_tinyfish_search(title, output_path):
         from tinyfish_adapter import search_research_papers
     except ImportError:
         return False, None
+    failures = getattr(_download_state, "connection_failures", None)
+    reachability = SearchReachability() if failures is not None else None
+    connection_options = {"reachability": reachability} if reachability is not None else {}
     try:
         with _bounded_slot(_TITLE_LOOKUP_SEMAPHORE):
             _raise_if_cancelled()
-            results = search_research_papers(title) or []
+            results = search_research_papers(title, **connection_options) or []
     except _DownloadCancelled:
         raise
     except Exception:
         return False, None
+    finally:
+        if reachability is not None:
+            if reachability.search_succeeded:
+                _download_state.resolver_responded = True
+            if reachability.unreachable_provider:
+                failures.add("api.search.tinyfish.ai")
     candidates = []
     for item in results[:8]:
         if not isinstance(item, dict):
@@ -2422,15 +2448,29 @@ def download_pdf(entry, output_path):
         _download_state, "candidate_tracking_active", False
     )
     previous_attempted = getattr(_download_state, "attempted_urls", None)
+    previous_failures = getattr(_download_state, "connection_failures", None)
+    previous_response = getattr(_download_state, "resolver_responded", False)
     _download_state.candidate_tracking_active = True
     _download_state.attempted_urls = set()
+    _download_state.connection_failures = set()
+    _download_state.resolver_responded = False
     try:
-        return _download_pdf_impl(entry, output_path)
+        success, result = _download_pdf_impl(entry, output_path)
+        if (
+            not success
+            and not _current_download_software_error()
+            and not _download_state.resolver_responded
+            and len(_download_state.connection_failures) >= 2
+        ):
+            return False, DOWNLOAD_NETWORK_ERROR
+        return success, result
     finally:
         _download_state.candidate_tracking_active = previous_active
         _download_state.attempted_urls = (
             previous_attempted if previous_attempted is not None else set()
         )
+        _download_state.connection_failures = previous_failures
+        _download_state.resolver_responded = previous_response
 
 
 def _download_pdf_impl(entry, output_path):
@@ -3281,7 +3321,7 @@ def _run_download_locked(
             downloaded += 1
             source_counts[result_text] = source_counts.get(result_text, 0) + 1
             successful_entries.append((entry, installed_path))
-        elif result_text.startswith(error_prefixes):
+        elif result_text == DOWNLOAD_NETWORK_ERROR or result_text.startswith(error_prefixes):
             manifest_status = "error"
             outcome = "ERROR"
             software_errors += 1
@@ -3409,7 +3449,7 @@ def _run_download_locked(
     _safe_print(
         f"\n[+] Acquisition outcome: {downloaded} downloaded, "
         f"{unavailable} unavailable after legal/open resolvers, "
-        f"{software_errors} software errors, {already} already present, "
+        f"{software_errors} errors, {already} already present, "
         f"{cached_unavailable} current-policy unavailable records cached."
     )
     _safe_print(f"[+] Download report: {report_path}")

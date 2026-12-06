@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import requests
 
 import genai_client
 
@@ -196,6 +197,35 @@ def test_429_retries_with_next_key(monkeypatch):
     auth_headers = [call[1]["headers"]["Authorization"] for call in session.calls]
     assert auth_headers == ["Bearer key-a", "Bearer key-b"]
     assert sleeps == [0.0]
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.ReadTimeout,
+    503,
+])
+def test_transient_transport_failure_retries(monkeypatch, failure):
+    class TransientSession(FakeSession):
+        def post(self, url, **kwargs):
+            result = super().post(url, **kwargs)
+            if isinstance(result, BaseException):
+                raise result
+            return result
+
+    first = FakeResponse(status_code=failure) if isinstance(failure, int) else failure()
+    session = TransientSession([
+        first,
+        FakeResponse(payload={"choices": [{"message": {"content": "recovered"}}]}),
+    ])
+    _configure(monkeypatch, session, retries="2")
+    monkeypatch.setattr(genai_client, "_provider_circuit_until", 0)
+    monkeypatch.setattr(genai_client, "_reserve_request_slot", lambda: None)
+    sleeps = []
+    monkeypatch.setattr(genai_client.time, "sleep", sleeps.append)
+
+    assert genai_client.generate_content_with_retry(None, "prompt", retries=2).text == "recovered"
+    assert len(session.calls) == 2
+    assert sleeps == [genai_client.config.GENERAL_COMPUTE_RETRY_BASE_SECONDS]
 
 
 def test_invalid_json_protocol_response_is_retried(monkeypatch):

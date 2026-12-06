@@ -12,6 +12,7 @@ import re
 from typing import List, Dict, Any, Optional
 
 from genai_client import genai_client, model_config
+from network_failures import NetworkUnavailable
 import config
 import s2_api
 import enricher
@@ -59,6 +60,8 @@ Return JSON format strictly:
             match = re.search(r"\{.*\}", text, re.DOTALL)
             if match:
                 return json.loads(match.group(0))
+        except NetworkUnavailable:
+            raise
         except Exception as e:
             print(f"[ASTA Router] Exception during classification: {e}")
 
@@ -122,13 +125,10 @@ Instructions:
 2. Be precise and extract actual facts from the provided titles/abstracts. Use 'N/R' if not reported.
 3. Ensure every paper in the list is evaluated."""
 
-        try:
-            res = genai_client.models.generate_content(
-                model=config.AI_MODEL, contents=prompt, config=model_config
-            )
-            return res.text.strip()
-        except Exception as e:
-            return f"Error building ASTA DIGESTable: {e}"
+        res = genai_client.models.generate_content(
+            model=config.AI_MODEL, contents=prompt, config=model_config
+        )
+        return res.text.strip()
 
 
 class AstaScholarQASynthesizer:
@@ -174,13 +174,10 @@ Formatting Requirements:
 2. Ground every claim explicitly in the retrieved papers using standard citations: (Author et al., Year).
 3. Conclude with a complete References list containing full titles, authors, years, and DOIs."""
 
-        try:
-            res = genai_client.models.generate_content(
-                model=config.AI_MODEL, contents=prompt, config=model_config
-            )
-            return res.text.strip()
-        except Exception as e:
-            return f"Error during ASTA ScholarQA synthesis: {e}"
+        res = genai_client.models.generate_content(
+            model=config.AI_MODEL, contents=prompt, config=model_config
+        )
+        return res.text.strip()
 
 
 def run_asta_workflow(query: str, mode: Optional[str] = None) -> str:
@@ -194,7 +191,7 @@ def run_asta_workflow(query: str, mode: Optional[str] = None) -> str:
 
     # Step 1: Discover candidate papers via Semantic Scholar / Inciteful
     print("[ASTA Discovery] Searching candidate papers...")
-    s2_results = s2_api.search_papers(query, max_results=15)
+    s2_results = s2_api.search_papers(query, max_results=15, require_connection=True)
     candidates = s2_results if isinstance(s2_results, list) else []
 
     if task_class == "table_digest":

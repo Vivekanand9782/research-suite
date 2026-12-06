@@ -1,13 +1,21 @@
+import json
 import os
+import socket
 import subprocess
 import sys
 import types
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
+import requests
 
+import genai_client
 import hybrid_discovery
 import main as paper_main
+import s2_api
+import tinyfish_adapter
 from hybrid_precision import (
     ResearchScopeContract,
     ScopeFacet,
@@ -46,6 +54,222 @@ def _precision_result(*, pdf_link=None):
 
 
 MAIN_PATH = Path(__file__).resolve().parents[1] / "src" / "main.py"
+
+
+@pytest.fixture
+def offline_dns(monkeypatch):
+    hosts = []
+
+    def getaddrinfo(host, *args, **kwargs):
+        hosts.append(host)
+        raise socket.gaierror(socket.EAI_AGAIN, "mocked offline DNS")
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    monkeypatch.setenv("NO_PROXY", "*")
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "")
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_ENABLED", "true")
+    monkeypatch.setattr(s2_api, "s2_manager", s2_api.SemanticScholarKeyManager())
+    return hosts
+
+
+@pytest.mark.parametrize(("command", "service"), [
+    ("scrape-hybrid", "General Compute"),
+    ("asta", "General Compute"),
+    ("feynman", "Semantic Scholar"),
+])
+def test_offline_research_commands_fail_without_backoff(
+    command, service, offline_dns, tmp_path, monkeypatch, capsys
+):
+    def unexpected_sleep(seconds):
+        pytest.fail(f"Offline connection failure backed off for {seconds}s")
+
+    monkeypatch.setattr(genai_client.time, "sleep", unexpected_sleep)
+    monkeypatch.setattr(
+        genai_client, "openai_rotating_client", genai_client.RotatingOpenAIClient(["offline"])
+    )
+    monkeypatch.setattr(genai_client, "_provider_circuit_until", 0)
+    monkeypatch.setattr(genai_client, "_reserve_request_slot", lambda: None)
+    monkeypatch.setattr(genai_client, "_http_local", types.SimpleNamespace())
+    monkeypatch.setattr(s2_api, "_s2_session_local", types.SimpleNamespace())
+    output = tmp_path / "result"
+    options = ["--yes", "--rank-only", "--output-dir"] if command == "scrape-hybrid" else ["--output"]
+    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), command, "soil carbon", *options, str(output)])
+
+    with pytest.raises(SystemExit, match=rf"{command}: Could not connect to {service}"):
+        paper_main.main()
+
+    assert offline_dns
+    assert "RESULT" not in capsys.readouterr().out
+    if command != "scrape-hybrid":
+        assert not output.exists()
+
+
+@pytest.mark.parametrize("command", ["asta", "feynman"])
+def test_synthesis_provider_error_is_not_exported_as_a_result(command, tmp_path, monkeypatch):
+    def generate(**kwargs):
+        if kwargs["contents"].startswith("You are an ASTA-v0"):
+            return types.SimpleNamespace(text='{"task_class": "scholar_qa"}')
+        raise genai_client.GeneralComputeError("General Compute request rejected with HTTP 400.")
+
+    monkeypatch.setattr(genai_client.ModelsService, "generate_content", lambda self, **kw: generate(**kw))
+    monkeypatch.setattr(s2_api, "search_papers", lambda *a, **kw: [])
+    output = tmp_path / "result.md"
+    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), command, "soil carbon", "--output", str(output)])
+
+    with pytest.raises(SystemExit, match=rf"{command}: General Compute request rejected"):
+        paper_main.main()
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("resolver_status", [None, 404, 429, 503, "timeouts"])
+def test_download_distinguishes_offline_from_unavailable(
+    resolver_status, offline_dns, tmp_path, monkeypatch
+):
+    source = tmp_path / "papers.md"
+    source.write_text("# Example\n\nDOI: https://doi.org/10.1234/example\n", encoding="utf-8")
+    output = tmp_path / "pdfs"
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(paper_main.config, "SOURCE_TITLES_WORKBOOK", str(tmp_path / "titles.xlsx"))
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_ENABLED", "false")
+    monkeypatch.setattr(
+        sys, "argv", [str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output)]
+    )
+    resolver_calls = []
+    if resolver_status == "timeouts":
+        def timeout_lookup(*args, **kwargs):
+            raise TimeoutError("title resolver timed out")
+
+        monkeypatch.setattr(urllib.request, "urlopen", timeout_lookup)
+    if resolver_status is not None:
+        original_send = requests.Session.send
+
+        def send(session, request, **kwargs):
+            resolver_calls.append(request.url)
+            if resolver_status == "timeouts":
+                if request.url.startswith("https://api.crossref.org/"):
+                    raise requests.exceptions.ReadTimeout()
+                raise requests.exceptions.ConnectTimeout()
+            if request.url.startswith("https://api.crossref.org/"):
+                response = requests.Response()
+                response.status_code = resolver_status
+                return response
+            return original_send(session, request, **kwargs)
+
+        monkeypatch.setattr(requests.Session, "send", send)
+        paper_main.main()
+    else:
+        with pytest.raises(SystemExit, match="download: Network error: could not reach multiple PDF resolvers"):
+            paper_main.main()
+
+    report = json.loads((tmp_path / "download_report.json").read_text())
+    manifest = json.loads((output / "download_manifest.json").read_text())
+    record, = manifest["papers"].values()
+    if resolver_status == "timeouts":
+        assert any(url.startswith("https://api.openalex.org/") for url in resolver_calls)
+    else:
+        assert "api.openalex.org" in offline_dns
+    if resolver_status is not None:
+        assert any(url.startswith("https://api.crossref.org/") for url in resolver_calls)
+    is_offline = resolver_status is None
+    assert report["status"] == ("error" if is_offline else "partial")
+    assert record["status"] == ("error" if is_offline else "unavailable")
+    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) == is_offline
+
+
+def test_title_only_offline_download_is_not_cached_as_unavailable(
+    offline_dns, tmp_path, monkeypatch
+):
+    source = tmp_path / "papers.md"
+    source.write_text("## Example paper about soil carbon\n", encoding="utf-8")
+    output = tmp_path / "pdfs"
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(paper_main.config, "SOURCE_TITLES_WORKBOOK", str(tmp_path / "titles.xlsx"))
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output),
+    ])
+    monkeypatch.setenv("PAPER_AGENT_UNAVAILABLE_RETRY_DAYS", "30")
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_pdf_from_google_scholar", lambda *a: (False, None))
+
+    with pytest.raises(SystemExit, match="download: Network error"):
+        paper_main.main()
+
+    manifest_path = output / "download_manifest.json"
+    record, = json.loads(manifest_path.read_text())["papers"].values()
+    assert record["status"] == "error"
+    assert "resolver_policy_version" not in record
+    assert {"api.crossref.org", "api.semanticscholar.org", "api.openalex.org"} <= set(offline_dns)
+
+    original_urlopen = urllib.request.urlopen
+
+    def urlopen(request, **kwargs):
+        if request.host == "api.crossref.org":
+            raise urllib.error.HTTPError(request.full_url, 404, "Not found", {}, None)
+        return original_urlopen(request, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    paper_main.main()
+    report = json.loads((tmp_path / "download_report.json").read_text())
+    record, = json.loads(manifest_path.read_text())["papers"].values()
+    assert report["scheduled"] == 1
+    assert report["status"] == "partial"
+    assert record["status"] == "unavailable"
+    assert record["attempt_count"] == 2
+
+
+@pytest.mark.parametrize("tinyfish_status", [None, 200, 401])
+def test_title_only_download_counts_tinyfish_reachability(
+    tinyfish_status, offline_dns, tmp_path, monkeypatch
+):
+    source = tmp_path / "papers.md"
+    source.write_text("## Example paper about soil carbon\n", encoding="utf-8")
+    output = tmp_path / "pdfs"
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(paper_main.config, "SOURCE_TITLES_WORKBOOK", str(tmp_path / "titles.xlsx"))
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_pdf_from_google_scholar", lambda *a: (False, None))
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output),
+    ])
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "test-key")
+    tinyfish_calls = []
+
+    def tinyfish_get(url, **kwargs):
+        tinyfish_calls.append(url)
+        if tinyfish_status is None:
+            raise requests.ConnectionError(socket.gaierror(socket.EAI_AGAIN, "DNS unavailable"))
+        return types.SimpleNamespace(
+            status_code=tinyfish_status, json=lambda: {"results": []}, text="Unauthorized",
+        )
+
+    monkeypatch.setattr(tinyfish_adapter.requests, "get", tinyfish_get)
+    if tinyfish_status is None:
+        # Only one DOI resolver has a hard failure, so TinyFish must count as the second.
+        original_urlopen = urllib.request.urlopen
+
+        def urlopen(request, **kwargs):
+            if request.host == "api.crossref.org":
+                return original_urlopen(request, **kwargs)
+            raise TimeoutError("title resolver timed out")
+
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    tinyfish_succeeded = tinyfish_status == 200
+    if tinyfish_succeeded:
+        paper_main.main()
+    else:
+        with pytest.raises(SystemExit, match="download: Network error"):
+            paper_main.main()
+
+    report = json.loads((tmp_path / "download_report.json").read_text())
+    assert tinyfish_calls == ["https://api.search.tinyfish.ai"]
+    assert "api.crossref.org" in offline_dns
+    if tinyfish_status == 401:
+        assert {"api.crossref.org", "api.semanticscholar.org", "api.openalex.org"} <= set(offline_dns)
+    assert report["status"] == ("partial" if tinyfish_succeeded else "error")
+    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) != tinyfish_succeeded
+    record, = json.loads((output / "download_manifest.json").read_text())["papers"].values()
+    assert record["status"] == ("unavailable" if tinyfish_succeeded else "error")
+    if not tinyfish_succeeded:
+        assert "resolver_policy_version" not in record
 
 
 def test_enrich_forwards_documented_options(monkeypatch):
@@ -925,5 +1149,3 @@ def test_purged_subcommands_are_rejected(subcmd, monkeypatch):
     with pytest.raises(SystemExit) as exc_info:
         paper_main.main()
     assert exc_info.value.code == 2
-
-
