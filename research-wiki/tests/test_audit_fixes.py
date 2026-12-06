@@ -41,6 +41,7 @@ def test_mcp_server_within_wiki_symlink_safety(tmp_path: Path):
     assert _within_wiki(str(wiki_dir), str(wiki_dir / "../outside/secret.txt")) is False
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_paper_metadata_preserved_on_index_rebuild(tmp_path: Path):
     """Verify paper_metadata table exists and rows survive an index rebuild."""
     search = FullTextSearch(wiki_folder=str(tmp_path / "wiki"))
@@ -81,6 +82,7 @@ def test_paper_metadata_preserved_on_index_rebuild(tmp_path: Path):
         assert row[1] == "10.1234/test.doi"
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_rag_engine_multi_thread_query(tmp_path: Path):
     """Verify RAGEngine read-only connection works across background threads."""
     engine = RAGEngine()

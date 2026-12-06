@@ -539,10 +539,12 @@ def main():
 
     # Enrich Command
     enrich_parser = subparsers.add_parser("enrich", help="Parse bibliography and enrich metadata into Markdown")
-    enrich_parser.add_argument("file", help="Path to bibliography file (.bib, .md)")
-    enrich_parser.add_argument("--output", help="Output Markdown path", default="")
+    enrich_parser.add_argument("file", help="Path to a bibliography (.bib, .md) or DOI list (.txt, .csv, .tsv, .list)")
+    enrich_parser.add_argument("-o", "--output", help="Output Markdown path (default: <input>_enriched.md)", default="")
     enrich_parser.add_argument("--email", help="Email for API politeness", default=config.DEFAULT_EMAIL)
     enrich_parser.add_argument("--workers", type=int, help="Number of parallel enrichment workers", default=config.DEFAULT_WORKERS)
+    enrich_parser.add_argument("--overwrite", action="store_true", help="Replace an existing output file")
+    enrich_parser.add_argument("--skip-abstract", action="store_true", help="Skip abstract lookup")
 
     # Download Command
     download_parser = subparsers.add_parser(
@@ -603,7 +605,7 @@ def main():
         metavar="60-100",
         help="Auto-download relevance threshold (safe range 60-100; default: 80)",
     )
-    scrape_hybrid_parser.add_argument("--email", default=config.DEFAULT_EMAIL,
+    scrape_hybrid_parser.add_argument("--email", type=str.strip,
         help="Email for API politeness")
     scrape_hybrid_parser.add_argument("--rank-only", action="store_true",
         help="Stop after ranking; do not download PDFs.")
@@ -749,6 +751,7 @@ def main():
     if args.command == "enrich":
         source_path = Path(args.file).expanduser()
         enrich_source = args.file
+        output = args.output
         if source_path.is_file() and source_path.suffix.lower() in {".txt", ".csv", ".tsv", ".list"}:
             dois = wiki_bridge.parse_doi_list(source_path.read_text(encoding="utf-8"))
             if not dois:
@@ -756,7 +759,11 @@ def main():
             digest = hashlib.sha256("\n".join(dois).encode("utf-8")).hexdigest()[:16]
             staging_dir = Path(config.PAPER_AGENT_ROOT) / "pipeline_output" / "direct_downloads" / digest
             enrich_source = wiki_bridge.write_doi_list_markdown(dois, staging_dir / "doi_input.md")
-        enricher.run_enrichment(enrich_source, args.output, args.email, max_workers=args.workers)
+            output = output or f"{source_path.stem}_enriched.md"
+        enricher.run_enrichment(
+            enrich_source, output, args.email, max_workers=args.workers,
+            overwrite=args.overwrite, skip_abstract=args.skip_abstract,
+        )
 
     elif args.command == "download":
         if os.path.basename(args.file) == "hybrid_final_to_download.md":
@@ -837,7 +844,10 @@ def main():
         print(f"\nInitial Keywords: {keywords}")
 
         # Run hybrid discovery
-        discovery = hybrid_discovery.HybridDiscovery(max_workers=args.workers)
+        contact_options = {"contact_email": args.email} if args.email else {}
+        discovery = hybrid_discovery.HybridDiscovery(
+            max_workers=args.workers, **contact_options
+        )
 
         ranked_papers, metadata = discovery.run_discovery(
             keywords,
@@ -953,7 +963,8 @@ def main():
                 print(f"PHASE 3: Downloading {len(final_papers)} Papers")
                 print("─" * 80)
                 download_result = paper_parser.run_download(
-                    final_list, args.output_dir, max_workers=args.workers, auto_ingest=False
+                    final_list, args.output_dir, max_workers=args.workers,
+                    auto_ingest=False, **contact_options,
                 )
                 if download_result is None:
                     raise RuntimeError("PDF acquisition did not produce a result")

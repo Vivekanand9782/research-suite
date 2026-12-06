@@ -17,6 +17,7 @@ if str(HERE.parent) not in sys.path:
     sys.path.insert(0, str(HERE.parent))
 
 from research_agent import wiki_tools  # noqa: E402
+from research_retrieval import UnsupportedSQLiteVersion, require_passage_sqlite  # noqa: E402
 
 
 def _path_exists(canon: str) -> bool:
@@ -195,6 +196,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
     if not args.query:
         p.error("query is required unless a citation-graph flag (--cites/--cited-by/--related/--chain) is given")
+    try:
+        require_passage_sqlite()
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if args.quiet:
         with contextlib.redirect_stdout(io.StringIO()):
             answer = run(query=args.query, top_k=args.top_k, mode=args.mode,

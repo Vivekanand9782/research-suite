@@ -19,7 +19,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 # Auto-resolve paper_search_mcp location if available
 _ADAPTER_FILE = Path(__file__).resolve()
@@ -350,6 +350,45 @@ def deduplicate_papers(papers: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]
     return merged
 
 
+def configure_searcher_contact(source: str, searcher: Any, email: str) -> None:
+    """Apply contact information to one paper-search-mcp connector instance."""
+    if source == "pubmed":
+        for attribute in ("SEARCH_URL", "FETCH_URL"):
+            url = getattr(searcher, attribute)
+            query = urlencode({"tool": "PaperAgent", "email": email})
+            setattr(searcher, attribute, f"{url}{'&' if '?' in url else '?'}{query}")
+        return
+    if source not in {"arxiv", "core", "crossref", "europepmc", "openalex", "pmc"}:
+        return
+
+    session = searcher.session
+    if source == "arxiv" and searcher.BASE_URL.startswith("http://"):
+        searcher.BASE_URL = "https://" + searcher.BASE_URL[len("http://"):]
+    session.headers["User-Agent"] = f"PaperAgent/1.0 (mailto:{email})"
+    if source in {"crossref", "openalex", "pmc"}:
+        get = session.get
+
+        def get_with_contact(url, params=None, **kwargs):
+            params = dict(params or {})
+            if source != "pmc":
+                params["mailto"] = email
+            elif urlparse(url).hostname == "eutils.ncbi.nlm.nih.gov":
+                params["email"] = email
+            return get(url, params=params, **kwargs)
+
+        session.get = get_with_contact
+
+
+def _run_contact_cli() -> None:
+    from paper_search_mcp import cli
+
+    email = os.environ.pop("PAPER_AGENT_MCP_CONTACT_EMAIL")
+    cli._init_searchers()
+    for source, searcher in cli.SEARCHERS.items():
+        configure_searcher_contact(source, searcher, email)
+    cli.main()
+
+
 def _find_subprocess_python() -> Optional[str]:
     """Find a viable python interpreter capable of running paper_search_mcp CLI."""
     candidates = [
@@ -377,8 +416,10 @@ class PaperSearchMCPAdapter:
         max_results_per_source: int = 20,
         max_workers: int = 8,
         searcher_factories: Optional[Mapping[str, Callable[[], Any]]] = None,
+        contact_email: Optional[str] = None,
     ) -> None:
         self.sources = parse_sources(sources)
+        self.contact_email = contact_email
         try:
             self.max_results_per_source = max(1, int(max_results_per_source))
         except (TypeError, ValueError):
@@ -421,7 +462,10 @@ class PaperSearchMCPAdapter:
             return factory()
         module_name, class_name = SOURCE_SPECS[source]
         module = importlib.import_module(module_name)
-        return getattr(module, class_name)()
+        searcher = getattr(module, class_name)()
+        if self.contact_email:
+            configure_searcher_contact(source, searcher, self.contact_email)
+        return searcher
 
     def _search_one(self, searcher: Any, query: str) -> Sequence[Any]:
         # Strip characters that trigger 400 Bad Request on fragile external search APIs
@@ -476,6 +520,15 @@ class PaperSearchMCPAdapter:
                 env = os.environ.copy()
                 if str(_MCP_REPO_DIR) not in env.get("PYTHONPATH", ""):
                     env["PYTHONPATH"] = f"{_MCP_REPO_DIR}:{env.get('PYTHONPATH', '')}".rstrip(":")
+                if self.contact_email:
+                    cmd[1:3] = [
+                        "-c",
+                        "from paper_search_mcp_adapter import _run_contact_cli; _run_contact_cli()",
+                    ]
+                    env["PAPER_AGENT_MCP_CONTACT_EMAIL"] = self.contact_email
+                    env["PYTHONPATH"] = os.pathsep.join(
+                        (str(_ADAPTER_FILE.parent), env["PYTHONPATH"])
+                    )
                 proc = subprocess.run(
                     cmd,
                     capture_output=True,
@@ -757,4 +810,3 @@ class PaperSearchMCPAdapter:
                 "total": self.last_report.get("total", 0),
             },
         }
-

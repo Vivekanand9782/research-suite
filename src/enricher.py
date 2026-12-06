@@ -31,6 +31,7 @@ import tempfile
 import argparse
 import threading
 import urllib.parse
+import urllib.request
 from pathlib import Path
 try:
     import requests
@@ -143,10 +144,12 @@ def crossref_get(endpoint: str, params: dict, email: str = "") -> dict | None:
             return None
 
 
-def openlibrary_get(endpoint: str, params: dict) -> dict | None:
+def openlibrary_get(endpoint: str, params: dict, *, email: str | None = None) -> dict | None:
     """Fetch one Open Library endpoint; return parsed JSON or None."""
     url = f"{OPENLIBRARY_BASE}{endpoint}"
     headers = {"User-Agent": "PaperSearchScript/1.0"}
+    if email:
+        headers["User-Agent"] += f" (mailto:{email})"
     session = _get_enricher_session()
     if session is not None:
         try:
@@ -170,8 +173,32 @@ def openlibrary_get(endpoint: str, params: dict) -> dict | None:
             return None
 
 
+def _strip_doi_prefix(doi: str) -> str:
+    """Strip resolver URL/label prefixes without corrupting the DOI itself.
+
+    ``str.lstrip`` must not be used here: it removes a *character set*, which
+    mangles DOIs such as ``http://dx.doi.org/…`` into ``x.doi.org/…``.
+    """
+    cleaned = str(doi or "").strip()
+    lowered = cleaned.lower()
+    for prefix in (
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "https://doi.org/",
+        "http://doi.org/",
+        "dx.doi.org/",
+        "doi.org/",
+    ):
+        if lowered.startswith(prefix):
+            return cleaned[len(prefix):].strip()
+    label_match = re.match(r"^doi\s*:\s*", cleaned, flags=re.IGNORECASE)
+    if label_match:
+        return cleaned[label_match.end():].strip()
+    return cleaned
+
+
 def fetch_by_doi(doi: str, email: str = "") -> dict | None:
-    doi_clean = doi.strip().lstrip("https://doi.org/").lstrip("http://doi.org/")
+    doi_clean = _strip_doi_prefix(doi)
     data = crossref_get(f"/works/{urllib.parse.quote(doi_clean)}", {}, email)
     if data and data.get("status") == "ok":
         return data["message"]
@@ -214,9 +241,10 @@ def search_by_author_title(author: str, title: str, email: str = "") -> dict | N
 def fetch_abstract_openalex(doi: str, email: str = "") -> str | None:
     """Fetch just the abstract from OpenAlex using its inverted index."""
     if not doi: return None
-    doi_clean = doi.strip().lstrip("https://doi.org/").lstrip("http://doi.org/")
+    doi_clean = _strip_doi_prefix(doi)
     url = f"https://api.openalex.org/works/https://doi.org/{doi_clean}"
-    if email: url += f"?mailto={email}"
+    if email:
+        url += "?" + urllib.parse.urlencode({"mailto": email})
     # Rotate &api_key= across configured OpenAlex keys (~1000 req/day each).
     # This shares the same round-robin pool used by parser.py so bulk
     # enrichment sweeps don't exhaust a single key while another sits idle.
@@ -244,7 +272,6 @@ def fetch_abstract_openalex(doi: str, email: str = "") -> str | None:
         except Exception:
             return None
     else:
-        import urllib.request
         try:
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=15) as r:
@@ -382,7 +409,9 @@ def fetch_openalex_batch(dois, email: str = "", chunk_size: int = 50) -> dict:
     return result
 
 
-def search_openlibrary(title: str = "", author: str = "", isbn: str = "") -> dict | None:
+def search_openlibrary(
+    title: str = "", author: str = "", isbn: str = "", *, email: str | None = None
+) -> dict | None:
     params = {"limit": "1"}
     if isbn:
         params["isbn"] = isbn
@@ -394,7 +423,8 @@ def search_openlibrary(title: str = "", author: str = "", isbn: str = "") -> dic
     elif author:
         params["author"] = author
     
-    data = openlibrary_get("/search.json", params)
+    contact_options = {"email": email} if email else {}
+    data = openlibrary_get("/search.json", params, **contact_options)
     if data and data.get("docs"):
         return data["docs"][0]
     return None
@@ -651,7 +681,13 @@ def _merge_parsed(entry: dict, parsed: dict) -> dict:
     return entry
 
 
-def enrich_entry(entry: dict, email: str = "", skip_abstract: bool = False) -> dict:
+def enrich_entry(
+    entry: dict,
+    email: str = "",
+    skip_abstract: bool = False,
+    *,
+    contact_email: str | None = None,
+) -> dict:
     """Fetch missing fields from MCP (fallback to Semantic Scholar/Crossref) and merge into entry."""
     # If the entry already contains all essential metadata, skip API queries.
     if entry.get("doi") and entry.get("doi") != "N/A" \
@@ -682,11 +718,12 @@ def enrich_entry(entry: dict, email: str = "", skip_abstract: bool = False) -> d
     work = None
     ol_work = None
     s2_work = None
+    contact_options = {"email": contact_email} if contact_email else {}
 
     # Strategy 1: ISBN present → Open Library first
     if entry.get("isbn"):
         print(f"    ... checking Open Library via ISBN")
-        ol_work = search_openlibrary(isbn=entry["isbn"])
+        ol_work = search_openlibrary(isbn=entry["isbn"], **contact_options)
         if ol_work:
             print(f"    ✓ Found via Open Library (ISBN)")
 
@@ -748,7 +785,8 @@ def enrich_entry(entry: dict, email: str = "", skip_abstract: bool = False) -> d
         print(f"    ... checking Open Library via Title")
         ol_work = search_openlibrary(
             title=entry.get("title") or entry.get("_heading") or "",
-            author=entry.get("authors") or ""
+            author=entry.get("authors") or "",
+            **contact_options,
         )
         if ol_work:
             print(f"    ✓ Found via Open Library (Title)")
@@ -899,6 +937,8 @@ def run_enrichment(
     max_workers: int = None,
     skip_abstract: bool = False,
     overwrite: bool = False,
+    *,
+    contact_email: str | None = None,
 ) -> str:
     """Enrich a bibliography/Markdown file with ordered, atomic output.
 
@@ -906,7 +946,9 @@ def run_enrichment(
     input and output identify the same path, the input is read completely and
     the result atomically replaces it, preventing the historical self-skip.
     """
-    if email is None:
+    if contact_email:
+        email = contact_email
+    elif email is None:
         email = config.DEFAULT_EMAIL
     if max_workers is None:
         max_workers = config.DEFAULT_WORKERS
@@ -998,7 +1040,8 @@ def run_enrichment(
         display_index = index + 1
         _safe_print(f"[{display_index}/{len(entries)}]")
         try:
-            enriched = enrich_entry(entry, email, skip_abstract=skip_abstract)
+            contact_options = {"contact_email": contact_email} if contact_email else {}
+            enriched = enrich_entry(entry, email, skip_abstract=skip_abstract, **contact_options)
         except Exception as exc:
             _safe_print(f"  [!] Failed to enrich paper {display_index}: {exc}")
             enriched = dict(entry)

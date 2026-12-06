@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-460%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
-[![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
+[![CI](https://github.com/Vivekanand9782/research-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-suite/actions)
 
 Paper Agent is an autonomous academic literature discovery, ranking, and scientific synthesis platform. It combines multi-channel paper discovery (Semantic Scholar, Inciteful citation graphs, TinyFish, OpenAlex, Crossref, and curated `paper-search-mcp` connectors), AI-powered relevance scoring, AllenAI's **ASTA Science Agents** strategies, and **Feynman Research Skills** into a unified research CLI.
 
@@ -30,9 +30,12 @@ flowchart TD
 
 ### 1. Installation
 
+Research Wiki search requires Python's built-in `sqlite3` to use **SQLite 3.43.0 or newer**.
+See [the Research Wiki installation instructions](research-wiki/README.md#1-installation) to check or update your runtime.
+
 ```bash
-git clone https://github.com/Vivekanand9782/paper-downloader.git
-cd paper-downloader
+git clone https://github.com/Vivekanand9782/research-suite.git
+cd research-suite
 
 # Create and activate virtual environment
 python3 -m venv venv
@@ -245,23 +248,11 @@ Resolves missing abstracts, DOIs, PMIDs, and author lists across OpenAlex, Europ
 python3 src/main.py enrich references.bib --output enriched.md
 ```
 
-#### `recommend` — Related Paper Recommendations
-Fetches candidate paper recommendations from Semantic Scholar and Inciteful without full pipeline execution.
+#### Discovery and Review Without Downloads
+Use `scrape-hybrid --rank-only` to rank candidates and write review files without downloading PDFs. To expand an existing BibTeX bibliography instead, use `scrape-inciteful`.
 ```bash
-python3 src/main.py recommend enriched.md --output recommendations.md --limit 20
-```
-
-#### `filter` — Two-Pass Self-Calibrating Filter
-Runs AI relevance filtering on recommendations against positive and negative seed papers.
-```bash
-python3 src/main.py filter original_enriched.md recommendations.md filtered_output.md
-```
-
-#### `review` & `apply-feedback` — Active Feedback Loop
-Exports uncertain paper decisions for human review and folds reviewer labels back into `research_context.json` and seed files.
-```bash
-python3 src/main.py review decisions.json --output review_form.json
-python3 src/main.py apply-feedback review_form.json research_context.json
+paper-agent scrape-hybrid "research topic" --rank-only
+paper-agent scrape-inciteful seeds.bib --rank-only
 ```
 
 #### `generate-seeds` — Seed Generator
@@ -274,7 +265,7 @@ python3 src/main.py generate-seeds final_list.md
 
 ## Configuration & Environment Variables (`.env`)
 
-Configuration is loaded from `/Users/vivekanandsirohi/Desktop/antigravity/.env`:
+In a standard checkout, configuration is loaded from `.env` at the repository root:
 
 ```env
 # General Compute API (gpt-oss-120b)
@@ -303,7 +294,8 @@ INCITEFUL_ENABLED=true
 DEFAULT_EMAIL=your.email@example.com
 UNPAYWALL_EMAIL=your.email@example.com
 DEFAULT_WORKERS=10
-SHARED_PDF_DIR=/Users/vivekanandsirohi/Desktop/antigravity/data
+# Optional; defaults to the data/ directory at the repository root.
+# SHARED_PDF_DIR=/path/to/shared/data
 PAPER_AGENT_UNAVAILABLE_RETRY_DAYS=30
 PAPER_AGENT_OPENALEX_CONTENT_ENABLED=true
 PAPER_AGENT_OPENALEX_CONTENT_DAILY_LIMIT=90
