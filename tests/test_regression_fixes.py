@@ -84,6 +84,37 @@ def test_firecrawl_landing_helper_actually_fetches(monkeypatch):
     assert fake_post.headers[0]["Authorization"] == "Bearer key-a"
 
 
+def test_firecrawl_landing_helper_prefers_redirected_metadata_url(monkeypatch):
+    """After a DOI redirect, metadata.url (final publisher URL) beats sourceURL."""
+    _arm_firecrawl(
+        monkeypatch,
+        ["key-a"],
+        [
+            _FakeResponse(
+                200,
+                {
+                    "success": True,
+                    "data": {
+                        "rawHtml": "<html>article</html>",
+                        "metadata": {
+                            "sourceURL": "https://doi.org/10.1000/xyz",
+                            "url": "https://publisher.example/articles/xyz",
+                            "statusCode": 200,
+                        },
+                    },
+                },
+            )
+        ],
+    )
+
+    html, final_url = proxy_managers._fetch_landing_html_with_firecrawl(
+        "https://doi.org/10.1000/xyz"
+    )
+
+    assert html == "<html>article</html>"
+    assert final_url == "https://publisher.example/articles/xyz"
+
+
 def test_firecrawl_landing_helper_rotates_after_auth_failure(monkeypatch):
     """A 401 must move on to the next key instead of retrying the bad one."""
     fake_post = _arm_firecrawl(
