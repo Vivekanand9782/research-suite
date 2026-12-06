@@ -56,14 +56,20 @@ class GemmaError(RuntimeError):
     pass
 
 
+class _WorkerShutdown(Exception):
+    pass
+
+
 class GemmaWorker:
     """The existing helper embeds text; it never generates answers or calls an API."""
 
-    def __init__(self, command=None, *, use_daemon: bool | None = None, socket_path: str | Path | None = None):
+    def __init__(self, command=None, *, use_daemon: bool | None = None, socket_path: str | Path | None = None,
+                 should_stop: Callable[[], bool] | None = None):
         self.command = command or [shutil.which("digup") or "/Applications/DigUp.app/Contents/Helpers/digup", "worker", "--text-only"]
         self.use_daemon = (command is None and os.environ.get("GEMMA_WORKER_DAEMON", "1") != "0") if use_daemon is None else use_daemon
         self.socket_path = Path(socket_path or os.environ.get("GEMMA_WORKER_SOCKET") or
                                 (Path(tempfile.gettempdir()) / f"antigravity-gemma-{os.getuid()}.sock"))
+        self.should_stop = should_stop
         self.messages = queue.Queue()
         self.serial = 0
         self.process = None
@@ -147,10 +153,19 @@ class GemmaWorker:
             self.messages.put(EOFError("embedding helper exited"))
 
     def _receive(self):
-        try:
-            value = self.messages.get(timeout=120)
-        except queue.Empty as exc:
-            raise GemmaError("Local embedding helper timed out") from exc
+        deadline = time.monotonic() + 120
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            if self.should_stop is not None:
+                if self.should_stop():
+                    raise _WorkerShutdown
+                remaining = min(remaining, 0.25)
+            try:
+                value = self.messages.get(timeout=remaining)
+                break
+            except queue.Empty as exc:
+                if time.monotonic() >= deadline:
+                    raise GemmaError("Local embedding helper timed out") from exc
         if isinstance(value, Exception) or not isinstance(value, dict):
             raise GemmaError(f"Invalid embedding helper response: {value}")
         return value
@@ -215,6 +230,18 @@ def _cached_vector(blob):
     return _unit_vectors(np.frombuffer(blob, dtype="<f4").reshape(1, 768))[0]
 
 
+def _send_daemon_response(conn, response, should_stop):
+    pending = memoryview((json.dumps(response) + "\n").encode())
+    while pending and not should_stop():
+        try:
+            written = conn.send(pending)
+        except socket.timeout:
+            continue
+        if not written:
+            raise BrokenPipeError("Daemon client disconnected")
+        pending = pending[written:]
+
+
 def _serve_worker_daemon(socket_path, idle_seconds=180.0):
     socket_path = Path(socket_path)
     if not math.isfinite(idle_seconds) or idle_seconds <= 0:
@@ -223,11 +250,13 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
     listener = None
     bound = None
     previous_handler = None
+    shutdown = False
     try:
-        def terminate(_signum, _frame):
-            raise SystemExit(0)
+        def request_shutdown(_signum, _frame):
+            nonlocal shutdown
+            shutdown = True
 
-        previous_handler = signal.signal(signal.SIGTERM, terminate)
+        previous_handler = signal.signal(signal.SIGTERM, request_shutdown)
         lock_stat = os.fstat(lock_fd)
         if not stat.S_ISREG(lock_stat.st_mode) or lock_stat.st_uid != os.getuid() or lock_stat.st_mode & 0o077:
             raise PermissionError("Unsafe daemon lock file")
@@ -268,9 +297,10 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
         os.chmod(socket_path, 0o600)
         listener.listen(8)
 
-        with GemmaWorker(use_daemon=False) as worker:
+        if shutdown:
+            return
+        with GemmaWorker(use_daemon=False, should_stop=lambda: shutdown) as worker:
             deadline = time.monotonic() + idle_seconds
-            shutdown = False
             while not shutdown and worker.process.poll() is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -281,6 +311,7 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                 except socket.timeout:
                     continue
                 with conn:
+                    conn.settimeout(0.25)
                     pending = b""
                     while not shutdown and worker.process.poll() is None:
                         remaining = deadline - time.monotonic()
@@ -298,8 +329,9 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                         pending += chunk
                         if len(pending) > _DAEMON_MAX_LINE:
                             break
-                        while b"\n" in pending:
+                        while not shutdown and b"\n" in pending:
                             line, pending = pending.split(b"\n", 1)
+                            stop_after_response = False
                             try:
                                 request = json.loads(line)
                                 operation = request.get("op")
@@ -315,16 +347,21 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                                                 "errors": [None] * len(inputs)}
                                 elif operation == "shutdown":
                                     response = {"ok": True}
-                                    shutdown = True
+                                    stop_after_response = True
                                 else:
                                     raise ValueError("unknown operation")
                             except (ValueError, KeyError, AttributeError, GemmaError) as exc:
                                 response = {"ok": False, "error": str(exc)}
                             try:
-                                conn.sendall((json.dumps(response) + "\n").encode())
+                                _send_daemon_response(conn, response, lambda: shutdown)
                             except OSError:
                                 break
+                            finally:
+                                if stop_after_response:
+                                    shutdown = True
                             deadline = time.monotonic() + idle_seconds
+    except _WorkerShutdown:
+        pass
     finally:
         if previous_handler is not None:
             signal.signal(signal.SIGTERM, previous_handler)
