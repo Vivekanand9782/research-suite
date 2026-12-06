@@ -1,49 +1,52 @@
 #!/usr/bin/env python3
-"""detached_launcher.py — fork driver.sh as a daemon process.
+"""Start driver.sh in a new session and report whether startup succeeded.
 
-Runs driver.sh in a new session (setsid) so it survives the Hermes
-background-process cleanup that kills proc_* jobs on session handoff.
+After startup, the driver keeps running independently and logs to
+driver.detached.log.
 """
-import os
+import subprocess
 import sys
 from pathlib import Path
 
 from launcher_env import build_driver_env
 
 HERE = Path(__file__).resolve().parent
-LOG = os.path.join(HERE, "driver.detached.log")
 
-env = build_driver_env(HERE)
 
-# Double-fork: the child forks again so we detach fully from this terminal.
-try:
-    pid = os.fork()
-except OSError as e:
-    print(f"fork failed: {e}", file=sys.stderr)
-    sys.exit(1)
-if pid > 0:
-    # Parent: print child PID and exit immediately
+def main():
+    env = build_driver_env(HERE)
+    env["DETACHED_DRIVER_STARTUP"] = "1"
     try:
-        os.waitpid(pid, 0)  # reap zombie
-    except ChildProcessError:
-        pass
-    print(f"DETACHED_DRIVER_PID={pid}", flush=True)
-    sys.exit(0)
+        with (HERE / "driver.detached.log").open("ab") as log:
+            driver = subprocess.Popen(
+                ["bash", str(HERE / "driver.sh")],
+                cwd=HERE,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            with driver.stderr as stderr:
+                startup = stderr.read()
+            ready = startup.endswith(b"\0")
+            diagnostics = startup[:-1] if ready else startup
+            log.write(diagnostics)
+    except OSError as exc:
+        print(f"Could not launch driver: {exc}", file=sys.stderr)
+        return 1
 
-# First child: fork again
-os.setsid()
-try:
-    pid2 = os.fork()
-except OSError as e:
-    print(f"fork2 failed: {e}", file=sys.stderr)
-    sys.exit(1)
-if pid2 > 0:
-    os._exit(0)
+    if not ready:
+        status = driver.wait()
+        if status:
+            if diagnostics:
+                sys.stderr.buffer.write(diagnostics)
+            else:
+                print(f"Driver exited during startup (status {status})", file=sys.stderr)
+            return status if status > 0 else 128 - status
 
-# Second child: run driver.sh
-os.chdir(HERE)
-# Redirect stdin/stdout/stderr to /dev/null (driver.sh writes its own log)
-sys.stdin = open(os.devnull)
-sys.stdout = open(LOG, "a")
-sys.stderr = open(LOG, "a")
-os.execvpe("bash", ["bash", os.path.join(HERE, "driver.sh")], env)
+    print(f"DETACHED_DRIVER_PID={driver.pid}", flush=True)
+    return 0
+
+
+sys.exit(main())
