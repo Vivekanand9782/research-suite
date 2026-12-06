@@ -5,6 +5,7 @@ import argparse
 import concurrent.futures
 import html as html_lib
 import xml.etree.ElementTree as ET
+import urllib.error
 import urllib.request
 import urllib.parse
 import time
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 import config
+from network_failures import is_connection_failure
 from paper_utils import normalize_doi, normalize_title, stable_paper_key
 
 # Subsystem modules
@@ -216,6 +218,24 @@ def _titles_match(a, b):
     return len(shorter) >= 25 and shorter in longer
 
 
+def _read_doi_lookup_json(url, headers=None):
+    request = urllib.request.Request(url, headers=headers or {})
+    failures = getattr(_download_state, "connection_failures", None)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            if failures is not None:
+                _download_state.resolver_responded = True
+            return json.loads(response.read().decode())
+    except urllib.error.HTTPError:
+        if failures is not None:
+            _download_state.resolver_responded = True
+        raise
+    except Exception as exc:
+        if failures is not None and is_connection_failure(exc):
+            failures.add(urllib.parse.urlsplit(url).hostname)
+        raise
+
+
 def fetch_doi_from_crossref(title, authors=None):
     title = _clean_title(title)
     if not title or title == "N/A": return None
@@ -228,15 +248,13 @@ def fetch_doi_from_crossref(title, authors=None):
     email = _download_contact_email() or config.DEFAULT_EMAIL
     try:
         headers = {'User-Agent': f'BibParser/1.0 (mailto:{email})'}
-        req = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            items = data.get('message', {}).get('items', [])
-            if items:
-                best_match = items[0]
-                match_title = best_match.get('title', [''])[0]
-                if _titles_match(title, match_title):
-                    return best_match.get('DOI')
+        data = _read_doi_lookup_json(url, headers=headers)
+        items = data.get('message', {}).get('items', [])
+        if items:
+            best_match = items[0]
+            match_title = best_match.get('title', [''])[0]
+            if _titles_match(title, match_title):
+                return best_match.get('DOI')
     except Exception: pass
     return None
 
@@ -250,15 +268,13 @@ def fetch_doi_from_semantic_scholar(title, authors=None):
     encoded_query = urllib.parse.quote(query)
     url = f"https://api.semanticscholar.org/graph/v1/paper/search?query={encoded_query}&limit=1&fields=title,externalIds"
     try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            items = data.get('data', [])
-            if items:
-                best_match = items[0]
-                match_title = best_match.get('title', '')
-                if _titles_match(title, match_title):
-                    return best_match.get('externalIds', {}).get('DOI')
+        data = _read_doi_lookup_json(url)
+        items = data.get('data', [])
+        if items:
+            best_match = items[0]
+            match_title = best_match.get('title', '')
+            if _titles_match(title, match_title):
+                return best_match.get('externalIds', {}).get('DOI')
     except Exception: pass
     return None
 
@@ -275,17 +291,15 @@ def fetch_doi_from_openalex(title, authors=None):
     # Rotate api_key across configured OpenAlex keys (each rated ~1000 req/day).
     url = _openalex_url_with_key(url)
     try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=10) as response:
-            data = json.loads(response.read().decode())
-            results = data.get('results', [])
-            if results:
-                best_match = results[0]
-                match_title = best_match.get('display_name', '')
-                if _titles_match(title, match_title):
-                    doi_url = best_match.get('doi')
-                    if doi_url:
-                        return doi_url.replace("https://doi.org/", "")
+        data = _read_doi_lookup_json(url)
+        results = data.get('results', [])
+        if results:
+            best_match = results[0]
+            match_title = best_match.get('display_name', '')
+            if _titles_match(title, match_title):
+                doi_url = best_match.get('doi')
+                if doi_url:
+                    return doi_url.replace("https://doi.org/", "")
     except Exception: pass
     return None
 
