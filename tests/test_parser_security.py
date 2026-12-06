@@ -266,6 +266,19 @@ def test_consolidation_deduplicates_identical_collision(tmp_path, monkeypatch):
     assert not (source_dir / "paper.pdf").exists()
 
 
+def test_consolidation_includes_uppercase_pdf_extensions(tmp_path):
+    source_dir = tmp_path / "source"
+    destination_dir = tmp_path / "destination"
+    source_dir.mkdir()
+    (source_dir / "paper.PDF").write_bytes(b"synthetic PDF")
+
+    result = paper_main._consolidate_pdfs(source_dir, destination_dir)
+
+    assert result["moved"] == 1
+    assert (destination_dir / "paper.PDF").read_bytes() == b"synthetic PDF"
+    assert not (source_dir / "paper.PDF").exists()
+
+
 def _write_single_paper_markdown(path, *, title="Example paper", doi=None):
     doi_line = f"**DOI**: {doi}\n" if doi else ""
     path.write_text(
@@ -276,6 +289,28 @@ def _write_single_paper_markdown(path, *, title="Example paper", doi=None):
         f"{doi_line}\n---\n",
         encoding="utf-8",
     )
+
+
+def test_run_download_reuses_existing_uppercase_pdf(tmp_path, monkeypatch):
+    source = tmp_path / "papers.md"
+    output = tmp_path / "pdfs"
+    output.mkdir()
+    _write_single_paper_markdown(source, title="Uppercase existing paper")
+    entry = paper_parser.parse_md_entries(str(source))[0]
+    existing = output / (Path(paper_parser._build_pdf_filename(entry)).stem + ".PDF")
+    existing.write_bytes(b"%PDF fixture")
+    monkeypatch.setattr(paper_parser.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(
+        paper_parser, "download_pdf",
+        lambda *args, **kwargs: pytest.fail("existing PDF was downloaded again"),
+    )
+
+    result = paper_parser.run_download(str(source), str(output), max_workers=1, auto_ingest=False)
+
+    assert result["scheduled"] == 0
+    assert result["already"] == 1
+    assert result["downloaded_paths"] == []
+    assert result["existing_paths"] == [str(existing.resolve())]
 
 
 def test_trusted_opaque_pdf_candidate_is_attempted(tmp_path, monkeypatch):

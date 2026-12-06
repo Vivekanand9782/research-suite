@@ -1024,6 +1024,123 @@ def test_scrape_inciteful_is_review_only_even_with_forged_auto_label(
     assert writes["inciteful_final_to_download.md"] == []
 
 
+@pytest.mark.parametrize("command,source", [
+    ("download", "10.1000/example"),
+    ("scrape-hybrid", "topic"),
+])
+def test_download_only_and_ingest_existing_are_mutually_exclusive(
+    tmp_path, monkeypatch, command, source
+):
+    output = tmp_path / "output"
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), command, source, "--output-dir", str(output),
+        "--download-only", "--ingest-existing",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        paper_main.main()
+    assert exc.value.code == 2
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("command", ["biblio-search", "biblio-get"])
+def test_unavailable_biblio_command_exits_nonzero(monkeypatch, command):
+    import biblio_adapter
+
+    monkeypatch.setattr(biblio_adapter, "biblio_available", lambda: False)
+    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), command, "example"])
+    with pytest.raises(SystemExit) as exc:
+        paper_main.main()
+    assert exc.value.code == 1
+
+
+@pytest.mark.parametrize("route", ["paper", "paper-title", "book", "annas"])
+def test_biblio_get_propagates_wiki_ingestion_failure(tmp_path, monkeypatch, route):
+    import annas_adapter
+    import biblio_adapter
+
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    calls = []
+    monkeypatch.setattr(biblio_adapter, "biblio_available", lambda: True)
+    monkeypatch.setattr(biblio_adapter, "download_book_file", lambda *a: (str(pdf), None))
+    monkeypatch.setattr(annas_adapter, "annas_available", lambda: True)
+    monkeypatch.setattr(annas_adapter, "download_annas_book", lambda *a: (str(pdf), None))
+    monkeypatch.setattr(
+        paper_main.paper_parser, "fetch_pdf_via_biblio",
+        lambda *a: (route != "paper-title", "fixture"),
+    )
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_title_by_doi", lambda *a: None)
+    monkeypatch.setattr(
+        paper_main.paper_parser, "fetch_pdf_via_biblio_title",
+        lambda *a: (True, "fixture"),
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge, "ingest_pdfs",
+        lambda paths, **kwargs: calls.append(paths) or 7,
+    )
+    argv = [str(MAIN_PATH), "biblio-get", "10.1000/example", "--output", str(tmp_path)]
+    if route in {"book", "annas"}:
+        argv.append("--book")
+    if route == "annas":
+        argv.append("--annas")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exc:
+        paper_main.main()
+    assert exc.value.code == 7
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("kind", ["missing", "wrong-extension", "no-doi"])
+def test_scrape_inciteful_rejects_invalid_seed_input(tmp_path, monkeypatch, kind):
+    seed = tmp_path / ("seeds.txt" if kind == "wrong-extension" else "seeds.bib")
+    if kind != "missing":
+        seed.write_text("@article{fixture, title={Seed}}\n", encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "scrape-inciteful", str(seed),
+        "--output-dir", str(tmp_path / "output"),
+    ])
+    with pytest.raises(SystemExit) as exc:
+        paper_main.main()
+    assert exc.value.code == 2
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize("kind", ["missing", "wrong-extension"])
+def test_generate_seeds_rejects_invalid_input(tmp_path, monkeypatch, kind):
+    source = tmp_path / ("seeds.txt" if kind == "wrong-extension" else "missing.md")
+    if kind != "missing":
+        source.write_text("## Seed\n", encoding="utf-8")
+    output = tmp_path / "output"
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "generate-seeds", str(source), "--output-dir", str(output),
+    ])
+    with pytest.raises(SystemExit) as exc:
+        paper_main.main()
+    assert exc.value.code == 2
+    assert not output.exists()
+
+
+def test_generate_seeds_writes_positive_and_empty_negative_bibs(tmp_path, monkeypatch):
+    source = tmp_path / "enriched.md"
+    source.write_text(
+        "## Synthetic Wheat Study\n\n"
+        "**Title**: Synthetic Wheat Study\n"
+        "**Authors**: Fixture Author\n"
+        "**Year**: 2026\n\n---\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "output"
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "generate-seeds", str(source), "--output-dir", str(output),
+    ])
+    paper_main.main()
+
+    positive = (output / "positive_seeds.bib").read_text(encoding="utf-8")
+    negative = (output / "negative_seeds.bib").read_text(encoding="utf-8")
+    assert "Synthetic Wheat Study" in positive
+    assert "Negative seeds: 0 papers" in negative
+
+
 def test_prepare_download_markdown_accepts_doi_list_file(tmp_path, monkeypatch):
     monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", str(tmp_path))
     doi_file = tmp_path / "dois.txt"
