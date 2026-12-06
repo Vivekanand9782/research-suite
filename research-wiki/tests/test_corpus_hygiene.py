@@ -14,6 +14,8 @@ import os
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -46,6 +48,7 @@ def test_is_excluded_path():
     assert not _is_excluded_path("concepts/seed-dormancy.md")
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_raw_manifest_matches_previous_rglob_signature(tmp_path):
     raw = tmp_path / "raw" / "papers"
     (raw / "a").mkdir(parents=True)
@@ -68,6 +71,7 @@ def test_raw_manifest_matches_previous_rglob_signature(tmp_path):
     assert search._raw_by_stem["child"] == [raw / "a" / "child.md"]
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_dormancy_context_mismatch_remains_retrievable(tmp_path):
     search = FullTextSearch(str(tmp_path / "wiki"))
     plan = search._build_query_plan("bud dormancy transcription factor")
@@ -170,6 +174,7 @@ def test_canonical_doc_key_deduplication():
     assert key1 == key2
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_search_excludes_attic_and_references_and_deduplicates(tmp_path):
     """End-to-end test verifying search exclusions and deduplication."""
     wiki = tmp_path / "wiki"
