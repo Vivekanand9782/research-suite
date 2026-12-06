@@ -80,6 +80,18 @@ def test_launcher_accepts_legacy_hcnsec_keys(launcher, tmp_path):
     assert result_path.read_text().splitlines()[0] == "legacy-key"
 
 
+def test_launcher_loads_dotenv_from_current_directory(launcher, tmp_path):
+    cwd = tmp_path / "invoking-directory"
+    cwd.mkdir()
+    (cwd / ".env").write_text("GENERAL_COMPUTE_API_KEYS=cwd-key\nDRIVER_SETTING=loaded\n")
+    result_path = cwd / "result"
+
+    result = run_launcher(launcher, result_path)
+
+    assert result.returncode == 0, result.stderr
+    assert result_path.read_text().splitlines() == ["cwd-key", "loaded"]
+
+
 def test_launcher_rejects_empty_key_list(launcher, tmp_path):
     result_path = tmp_path / "result"
     (launcher.parent / ".env").write_text("GENERAL_COMPUTE_API_KEYS=' , ; '\n")
