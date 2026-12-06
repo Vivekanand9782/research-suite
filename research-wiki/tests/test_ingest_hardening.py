@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -10,8 +9,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 import ingest_parallel
-import lint_wiki
-import pageindex_ingest_hook
 import pdf_extractor
 from pdf_extractor import ResearchPaperExtractor, paper_id_for
 from pipeline_state import PipelineState
@@ -46,85 +43,44 @@ def _extractor(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str = "x" 
         return text
 
     monkeypatch.setattr(ext, "_extract_raw_text_impl", fake_extract)
-    def fake_summary(full_text, pdf_name, *a, **k):
-        sidecar = ext.text_folder / f"{pdf_name}.summary.json"
-        sidecar.parent.mkdir(parents=True, exist_ok=True)
-        sidecar.write_text('{"ok": true}', encoding="utf-8")
-        return "## Summary\n\nok\n\n## Key Findings\n\nok\n"
-
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", fake_summary)
-    monkeypatch.setattr(ext, "populate_wiki_nodes", lambda *a, **k: None)
-    monkeypatch.setattr(ext, "update_wiki_indexes", lambda *a, **k: None)
     monkeypatch.setattr(pdf_extractor, "_resolve_verified_metadata", lambda *a, **k: (None, {}))
     monkeypatch.setattr(pdf_extractor, "_resolve_citation_bundle", lambda *a, **k: None)
-    monkeypatch.setattr(lint_wiki, "validate_source_page", lambda *a, **k: [])
-    original_paper_paths = ext.paper_paths
-
-    def isolated_paper_paths(pdf_path, paper_id=None):
-        paths = original_paper_paths(pdf_path, paper_id)
-        pid = paper_id or ext.paper_id(pdf_path)
-        paths["tree"] = tmp_path / "PageIndex" / "extracted_trees" / f"{pid}.tree.json"
-        return paths
-
-    monkeypatch.setattr(ext, "paper_paths", isolated_paper_paths)
     ext._test_extract_calls = calls
     return ext, pdf_root, raw_dir, out_dir, calls
 
 
-def _fake_pageindex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    tree_dir = tmp_path / "PageIndex" / "extracted_trees"
-    tree_dir.mkdir(parents=True)
-    calls = {"hook": 0}
-
-    def fake_hook(file_path, md_path=None, force=False, paper_id=None, pdf_fingerprint=None):
-        calls["hook"] += 1
-        pid = paper_id or Path(file_path).stem
-        tree = tree_dir / f"{pid}.tree.json"
-        tree.write_text(json.dumps({"doc_id": pid, "markdown": Path(md_path).read_text(encoding="utf-8") if md_path else ""}), encoding="utf-8")
-        return {"status": "completed", "doc_id": pid, "tree_file": str(tree)}
-
-    monkeypatch.setattr(pageindex_ingest_hook, "hook_pageindex_index", fake_hook)
-    return calls, tree_dir
-
-
 def test_nested_same_names_canonical_outputs_and_unchanged_rerun_zero_extractions(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    hook_calls, tree_dir = _fake_pageindex(tmp_path, monkeypatch)
     pdf_a = pdf_root / "a" / "same.pdf"
     pdf_b = pdf_root / "b" / "same.pdf"
     _write_pdf(pdf_a, "paper a")
     _write_pdf(pdf_b, "paper b")
     pdfs = [pdf_a, pdf_b]
-    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, True)
     state = PipelineState(tmp_path / "state.json")
 
-    first = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 2, False, False, False, False, fp_map))
+    first = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 2, True, False, False, fp_map=fp_map))
     assert first["ok"] == 2
     assert extract_calls["extract"] == 2
-    assert hook_calls["hook"] == 2
 
     ids = {fp_map[p]["paper_id"] for p in pdfs}
     assert len(ids) == 2
     assert all("--" in pid for pid in ids)
     for pid in ids:
         assert (raw_dir / f"{pid}.md").is_file()
-        assert (out_dir / "uncategorized" / f"{pid}.md").is_file()
-        assert (tree_dir / f"{pid}.tree.json").is_file()
 
-    second = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 2, False, False, False, False, fp_map))
+    second = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 2, True, False, False, fp_map=fp_map))
     assert second["skipped_cache"] == 2
     assert extract_calls["extract"] == 2
-    assert hook_calls["hook"] == 2
 
 
 def test_changed_pdf_does_not_accept_old_outputs_and_extractor_exception_not_marked_done(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "nested" / "paper.pdf"
     _write_pdf(pdf, "first")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     state = PipelineState(tmp_path / "state.json")
-    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert first["ok"] == 1
     pid = fp_map[pdf]["paper_id"]
     raw_path = raw_dir / f"{pid}.md"
@@ -132,8 +88,8 @@ def test_changed_pdf_does_not_accept_old_outputs_and_extractor_exception_not_mar
 
     _write_pdf(pdf, "changed source")
     monkeypatch.setattr(ext, "_extract_raw_text_impl", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("extractor exploded")))
-    changed_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    second = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, changed_map))
+    changed_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    second = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=changed_map))
     assert second["error"] == 1
     assert second["ok"] == 0
     assert raw_path.read_text(encoding="utf-8") == old_raw
@@ -141,29 +97,25 @@ def test_changed_pdf_does_not_accept_old_outputs_and_extractor_exception_not_mar
     assert cached is not None
     assert not ingest_parallel._outputs_valid(
         cached["payload"], pid, ext.paper_paths(pdf, pid),
-        skip_summary=False, skip_pageindex=False, allow_no_text=True,
+        skip_summary=True, allow_no_text=True,
         input_fingerprint=changed_map[pdf]["ingest_fp"],
     )
 
 
 def test_preexisting_unverified_output_never_short_circuits_extraction(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "content")
     pid = paper_id_for(pdf, pdf_root)
     raw_dir.mkdir(parents=True, exist_ok=True)
     (raw_dir / f"{pid}.md").write_text("stale raw", encoding="utf-8")
-    (out_dir / "uncategorized").mkdir(parents=True, exist_ok=True)
-    (out_dir / "uncategorized" / f"{pid}.md").write_text("stale summary", encoding="utf-8")
 
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert result["ok"] == 1
     assert calls["extract"] == 1
     assert (raw_dir / f"{pid}.md").read_text(encoding="utf-8") != "stale raw"
-    assert (out_dir / "uncategorized" / f"{pid}.md").read_text(encoding="utf-8") != "stale summary"
 
 
 def test_ingest_dry_run_validates_without_constructing_outputs_or_state(tmp_path, capsys):
@@ -230,7 +182,7 @@ def test_fingerprint_map_hashes_more_than_lru_capacity_once_per_pdf(tmp_path):
         pdf.write_bytes(f"pdf-{i}".encode())
         pdfs.append(pdf)
     pipeline_state._cached_file_hasher.cache_clear()
-    ingest_parallel._run_fingerprint_map(pdfs, tmp_path, False, False)
+    ingest_parallel._run_fingerprint_map(pdfs, tmp_path, True)
     info = pipeline_state._cached_file_hasher.cache_info()
     assert info.misses == 270
     assert info.hits >= 270
@@ -248,93 +200,23 @@ def test_pipeline_state_merges_concurrent_instance_marks(tmp_path):
     assert set(data["ingest"]) == {"a", "b"}
 
 
-def _isolate_pageindex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    root = tmp_path / "piroot"
-    trees = root / "PageIndex" / "extracted_trees"
-    mds = root / "PageIndex" / "extracted_mds"
-    manifest = root / "PageIndex" / "indexed_manifest.json"
-    lock = root / "PageIndex" / "indexed_manifest.json.lock"
-    monkeypatch.setattr(pageindex_ingest_hook, "REPO_ROOT", root)
-    monkeypatch.setattr(pageindex_ingest_hook, "PAGEINDEX_DIR", root / "PageIndex")
-    monkeypatch.setattr(pageindex_ingest_hook, "TREES_DIR", trees)
-    monkeypatch.setattr(pageindex_ingest_hook, "MDS_DIR", mds)
-    monkeypatch.setattr(pageindex_ingest_hook, "MANIFEST_FILE", manifest)
-    monkeypatch.setattr(pageindex_ingest_hook, "LOCK_FILE", lock)
-    return root, trees, mds, manifest
-
-
-def test_pageindex_freshness_atomic_outputs_and_full_paper_id(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    md = tmp_path / "source.md"
-    long_id = "averylongpaperidentifier" * 3 + "--0123456789abcdef"
-    md.write_text("# Introduction\n\n" + ("first text. " * 20) + "\n# Methods\n\n" + ("method text. " * 20), encoding="utf-8")
-
-    first = pageindex_ingest_hook.hook_pageindex_index(md, paper_id=long_id)
-    assert first["status"] == "completed"
-    tree = trees / f"{long_id}.tree.json"
-    assert tree.is_file()
-    assert long_id in first["doc_id"]
-    assert not list(trees.glob("*.tmp"))
-    assert (mds / f"{long_id}.md").is_file()
-    first_tree = tree.read_text(encoding="utf-8")
-
-    second = pageindex_ingest_hook.hook_pageindex_index(md, paper_id=long_id)
-    assert second["status"] == "already_indexed"
-
-    md.write_text("# Introduction\n\n" + ("changed text. " * 20) + "\n# Methods\n\n" + ("method text. " * 20), encoding="utf-8")
-    third = pageindex_ingest_hook.hook_pageindex_index(md, paper_id=long_id)
-    assert third["status"] == "completed"
-    assert tree.read_text(encoding="utf-8") != first_tree
-
-    tree.unlink()
-    fourth = pageindex_ingest_hook.hook_pageindex_index(md, paper_id=long_id)
-    assert fourth["status"] == "completed"
-    assert tree.is_file()
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    assert f"{long_id}.md" in data["indexed"]
-
-
-def test_pageindex_failed_input_records_failure_without_tree(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    bad = tmp_path / "bad.md"
-    bad.write_text("tiny", encoding="utf-8")
-    result = pageindex_ingest_hook.hook_pageindex_index(bad, paper_id="bad--0123456789abcdef")
-    assert result["status"] == "failed"
-    assert not (trees / "bad--0123456789abcdef.tree.json").exists()
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    assert "bad--0123456789abcdef.md" in data["failed"]
-
-
-
-
-
-
-def test_prepass_cache_reused_by_ai_phase_and_missing_summary_revalidates(tmp_path, monkeypatch):
+def test_prepass_cache_reused_by_ai_phase(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    hook_calls, tree_dir = _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "nested" / "paper.pdf"
     _write_pdf(pdf, "prepass flow")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     state = PipelineState(tmp_path / "state.json")
 
     prepass = ingest_parallel._bulk_raw_prepass(
-        ext, [pdf], 1, False, state, skip_pageindex=False, fp_map=fp_map
+        ext, [pdf], 1, False, state, fp_map=fp_map
     )
     assert prepass["prepass_ok"] == 1
     assert extract_calls["extract"] == 1
-    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert first["ok"] == 1
     assert extract_calls["extract"] == 1
     pid = fp_map[pdf]["paper_id"]
     assert (raw_dir / f"{pid}.md").is_file()
-    assert (out_dir / "uncategorized" / f"{pid}.md").is_file()
-    assert (tree_dir / f"{pid}.tree.json").is_file()
-
-    (out_dir / "uncategorized" / f"{pid}.md").unlink()
-    second = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
-    assert second["ok"] == 1
-    assert extract_calls["extract"] == 1
-    assert (out_dir / "uncategorized" / f"{pid}.md").is_file()
 
 
 def test_provider_outage_three_passes_is_deferred_not_cached_or_failed(tmp_path, monkeypatch):
@@ -345,33 +227,18 @@ def test_provider_outage_three_passes_is_deferred_not_cached_or_failed(tmp_path,
         _write_pdf(pdf, name)
         pdfs.append(pdf)
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, True)
 
     def outage(*args, **kwargs):
         return "provider_unavailable", {"pdf": str(args[1]), "error": "provider down", "retryable": True}
 
     monkeypatch.setattr(ingest_parallel, "_process_one", outage)
     for _ in range(3):
-        result = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 1, False, False, False, False, fp_map))
+        result = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 1, True, False, False, fp_map=fp_map))
         assert result["deferred_provider"] >= 2
         assert result["ok"] == 0
         assert result["failed"] == 0
     assert state.stats() == {}
-
-
-def test_missing_pageindex_result_does_not_fallback_to_stale_tree(tmp_path):
-    stale = tmp_path / "stale.tree.json"
-    stale.write_text("old", encoding="utf-8")
-    raw = tmp_path / "raw.md"
-    raw.write_text("x" * 200, encoding="utf-8")
-    payload = {"paper_id": "pid", "raw_path": str(raw), "pageindex_tree": None}
-    assert not ingest_parallel._outputs_valid(
-        payload,
-        "pid",
-        {"raw": raw, "summary": tmp_path / "summary.md", "tree": stale},
-        skip_summary=True,
-        skip_pageindex=False,
-    )
 
 
 def test_pipeline_state_clear_does_not_resurrect_deleted_key_on_merge(tmp_path):
@@ -413,45 +280,19 @@ with pipeline_job_lock(sys.argv[1]):
     assert set(data["ingest"]) == {"proc-a", "proc-b"}
 
 
-def test_pageindex_pdf_hook_uses_supplied_fingerprint_and_markdown_hash(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    pdf = tmp_path / "paper.pdf"
-    _write_pdf(pdf, "1 Introduction\n\nA paper body with enough text for PageIndex extraction.")
-    md = tmp_path / "paper.md"
-    md.write_text("# Introduction\n\n" + ("pdf extraction text. " * 20), encoding="utf-8")
-    pid = "paper--0123456789abcdef"
-    first = pageindex_ingest_hook.hook_pageindex_index(
-        pdf, md_path=md, paper_id=pid, pdf_fingerprint="supplied-fp"
-    )
-    assert first["status"] == "completed"
-    entry = json.loads(manifest.read_text(encoding="utf-8"))["indexed"][f"{pid}.pdf"]
-    assert entry["pdf_fingerprint"] == "supplied-fp"
-    assert entry["markdown_sha256"] == hashlib.sha256(md.read_bytes()).hexdigest()
-    assert (mds / f"{pid}.md").read_text(encoding="utf-8") == md.read_text(encoding="utf-8")
-    assert (trees / f"{pid}.tree.json").is_file()
-
-    md.write_text("# Introduction\n\n" + ("changed extraction text. " * 20), encoding="utf-8")
-    second = pageindex_ingest_hook.hook_pageindex_index(
-        pdf, md_path=md, paper_id=pid, pdf_fingerprint="supplied-fp"
-    )
-    assert second["status"] == "completed"
-
-
-
-
 def test_input_changed_during_processing_is_deferred_and_not_completion_marked(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, _ = _extractor(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "before")
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
 
     def changing_worker(*args, **kwargs):
         _write_pdf(pdf, "after")
         return "ok", {"paper_id": fp_map[pdf]["paper_id"]}
 
     monkeypatch.setattr(ingest_parallel, "_process_one", changing_worker)
-    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert result["deferred_provider"] == 1
     assert result["ok"] == 0
     assert state.stats() == {}
@@ -462,24 +303,19 @@ def test_prepass_and_skip_prepass_produce_same_canonical_artifacts(tmp_path, mon
     for label in ["with-prepass", "skip-prepass"]:
         case = tmp_path / label
         ext, pdf_root, raw_dir, out_dir, _ = _extractor(case, monkeypatch)
-        hook_calls, tree_dir = _fake_pageindex(case, monkeypatch)
         pdf = pdf_root / "nested" / "same.pdf"
         _write_pdf(pdf, "same input")
-        fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+        fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
         state = PipelineState(case / "state.json")
         if label == "with-prepass":
-            prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, False, state, False, fp_map)
+            prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, False, state, fp_map=fp_map)
             assert prepass["prepass_ok"] == 1
-        result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+        result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
         assert result["ok"] == 1
         pid = fp_map[pdf]["paper_id"]
         results[label] = {
             "raw_name": (raw_dir / f"{pid}.md").name,
             "raw_text": (raw_dir / f"{pid}.md").read_text(encoding="utf-8"),
-            "summary_name": (out_dir / "uncategorized" / f"{pid}.md").name,
-            "summary_text": (out_dir / "uncategorized" / f"{pid}.md").read_text(encoding="utf-8"),
-            "tree_name": (tree_dir / f"{pid}.tree.json").name,
-            "sidecar_name": (ext.text_folder / f"{pid}.summary.json").name,
         }
     assert results["with-prepass"] == results["skip-prepass"]
 
@@ -519,142 +355,77 @@ def _content_dependent_extractor(ext, monkeypatch):
     return text_for
 
 
-
 def test_a_b_a_rollback_never_accepts_mutable_outputs_from_prior_content(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     expected_text = _content_dependent_extractor(ext, monkeypatch)
     pdf = pdf_root / "nested" / "same.pdf"
     state = PipelineState(tmp_path / "state.json")
 
     _write_pdf(pdf, "version A")
-    map_a = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    result_a = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_a))
+    map_a = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    result_a = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=map_a))
     assert result_a["ok"] == 1
     text_a = expected_text(pdf)
 
     _write_pdf(pdf, "version B")
-    map_b = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    result_b = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_b))
+    map_b = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    result_b = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=map_b))
     assert result_b["ok"] == 1
     pid = map_b[pdf]["paper_id"]
     raw_path = raw_dir / f"{pid}.md"
     assert raw_path.read_text(encoding="utf-8") != text_a
 
     _write_pdf(pdf, "version A")
-    map_a2 = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    map_a2 = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     paths = ext.paper_paths(pdf, pid)
     cached = state.get("ingest", ingest_parallel._ingest_slot(paths))
     assert cached is not None
     assert not ingest_parallel._outputs_valid(
         cached["payload"], pid, paths,
-        skip_summary=False, skip_pageindex=False, allow_no_text=True,
+        skip_summary=True, allow_no_text=True,
         input_fingerprint=map_a2[pdf]["ingest_fp"],
     )
-    result_a2 = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_a2))
+    result_a2 = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=map_a2))
     assert result_a2["ok"] == 1
     assert result_a2["skipped_cache"] == 0
     assert extract_calls["extract"] == 3
     assert raw_path.read_text(encoding="utf-8") == text_a
 
 
-def test_raw_publish_then_summary_failure_keeps_raw_ownership_without_accepting_old_summary(tmp_path, monkeypatch):
-    ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
-    expected_text = _content_dependent_extractor(ext, monkeypatch)
-    pdf = pdf_root / "nested" / "same.pdf"
-    state = PipelineState(tmp_path / "state.json")
-
-    _write_pdf(pdf, "version A")
-    map_a = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    assert asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_a))["ok"] == 1
-    pid = map_a[pdf]["paper_id"]
-    paths = ext.paper_paths(pdf, pid)
-    raw_path = raw_dir / f"{pid}.md"
-    text_a = expected_text(pdf)
-
-    _write_pdf(pdf, "version B")
-    map_b = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-
-    def failing_summary(*args, **kwargs):
-        raise RuntimeError("summary exploded")
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", failing_summary)
-    failed = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_b))
-    assert failed["error"] == 1
-    text_b = expected_text(pdf)
-    assert raw_path.read_text(encoding="utf-8") == text_b
-    assert raw_path.read_text(encoding="utf-8") != text_a
-
-    raw_cached = state.get("raw_prepass", ingest_parallel._raw_slot(paths))
-    assert ingest_parallel._outputs_valid(
-        raw_cached["payload"], pid, paths,
-        skip_summary=True, skip_pageindex=False,
-        input_fingerprint=map_b[pdf]["raw_fp"], require_tree=False,
-    )
-    ingest_cached = state.get("ingest", ingest_parallel._ingest_slot(paths))
-    assert not ingest_parallel._outputs_valid(
-        ingest_cached["payload"], pid, paths,
-        skip_summary=False, skip_pageindex=False, allow_no_text=True,
-        input_fingerprint=map_b[pdf]["ingest_fp"],
-    )
-
-    def working_summary(full_text, pdf_name, *a, **k):
-        return "## Summary\n\nok\n\n## Key Findings\n\nok\n"
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", working_summary)
-    before = extract_calls["extract"]
-    recovered = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_b))
-    assert recovered["ok"] == 1
-    assert extract_calls["extract"] == before
-
-    _write_pdf(pdf, "version A")
-    map_a2 = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    reverted = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, map_a2))
-    assert reverted["ok"] == 1
-    assert raw_path.read_text(encoding="utf-8") == text_a
-
-
 def test_optional_missing_sidecar_still_validates_and_checkpoint_is_minimal(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "single stage")
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", lambda *a, **k: "## Summary\n\nok\n\n## Key Findings\n\nok\n")
     pid = paper_id_for(pdf, pdf_root)
-    sidecar = ext.text_folder / f"{pid}.summary.json"
-    sidecar.write_text('{"stale": true}', encoding="utf-8")
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert first["ok"] == 1
-    assert sidecar.read_text(encoding="utf-8") == '{"stale": true}'
     payload = state.get("ingest", ingest_parallel._ingest_slot(ext.paper_paths(pdf, pid)))["payload"]
-    assert "sidecar" not in payload["stamps"]
     forbidden = {"ai_structured_summary", "images", "text", "full_raw_text", "error"}
     assert forbidden.isdisjoint(payload)
     assert set(payload) <= {"schema", "paper_id", "input_fingerprint", "raw_input_fingerprint", "ingest_input_fingerprint", "flags", "paths", "stamps", "skipped_no_text"}
     before = extract_calls["extract"]
-    second = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+    second = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert second["skipped_cache"] == 1
     assert extract_calls["extract"] == before
 
 
 def test_force_reextracts_raw_even_without_prepass(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "force input")
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    assert asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))["ok"] == 1
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    assert asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))["ok"] == 1
     assert extract_calls["extract"] == 1
-    forced = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, True, False, False, fp_map))
+    forced = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, True, False, fp_map=fp_map))
     assert forced["ok"] == 1
     assert extract_calls["extract"] == 2
 
 
 def test_fingerprint_bytes_read_once_across_prepass_and_ai_phase_for_270_pdfs(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     monkeypatch.setattr(pdf_extractor, "_extract_header_doi", lambda *a, **k: None)
     pdfs = []
     for i in range(270):
@@ -672,105 +443,12 @@ def test_fingerprint_bytes_read_once_across_prepass_and_ai_phase_for_270_pdfs(tm
 
     monkeypatch.setattr(builtins, "open", counting_open)
     state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, False, False)
-    prepass = ingest_parallel._bulk_raw_prepass(ext, pdfs, 4, False, state, False, fp_map)
+    fp_map = ingest_parallel._run_fingerprint_map(pdfs, pdf_root, True)
+    prepass = ingest_parallel._bulk_raw_prepass(ext, pdfs, 4, False, state, fp_map=fp_map)
     assert prepass["prepass_ok"] == 270
-    result = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 4, False, False, False, False, fp_map))
+    result = asyncio.run(ingest_parallel._run_all(pdfs, ext, state, 4, True, False, False, fp_map=fp_map))
     assert result["ok"] == 270
     assert opens["pdfs"] == 270
-
-
-
-
-
-
-def test_pageindex_changed_input_during_parse_leaves_old_tree_and_indexed_manifest(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    md = tmp_path / "paper.md"
-    original_text = "# Introduction\n\n" + ("alpha text. " * 30)
-    changed_text = "# Introduction\n\n" + ("bravo text. " * 30)
-    concurrent_text = "# Introduction\n\n" + ("charlie text. " * 30)
-    md.write_text(original_text, encoding="utf-8")
-    first = pageindex_ingest_hook.hook_pageindex_index(md)
-    assert first["status"] == "completed"
-    key = "paper.md"
-    tree = trees / "paper.tree.json"
-    original_tree = tree.read_bytes()
-    original_entry = json.loads(manifest.read_text(encoding="utf-8"))["indexed"][key]
-
-    md.write_text(changed_text, encoding="utf-8")
-    real_parse = pageindex_ingest_hook.parse_markdown_to_tree
-
-    def changing_parse(*args, **kwargs):
-        result = real_parse(*args, **kwargs)
-        md.write_text(concurrent_text, encoding="utf-8")
-        return result
-
-    monkeypatch.setattr(pageindex_ingest_hook, "parse_markdown_to_tree", changing_parse)
-    second = pageindex_ingest_hook.hook_pageindex_index(md)
-    assert second["status"] == "failed"
-    assert "input changed" in second["error"]
-    assert tree.read_bytes() == original_tree
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    assert data["indexed"][key] == original_entry
-    assert key in data["failed"]
-    assert not list(trees.glob("*.stage"))
-
-
-def test_pageindex_supplied_pdf_fingerprint_uses_stat_recheck_not_pdf_rehash(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    pdf = tmp_path / "paper.pdf"
-    _write_pdf(pdf, "1 Introduction\n\nA paper body with enough text for PageIndex extraction.")
-    md = tmp_path / "paper.md"
-    md.write_text("# Introduction\n\n" + ("pdf extraction text. " * 20), encoding="utf-8")
-
-    def no_pdf_sha256(path):
-        if Path(path).suffix.lower() == ".pdf":
-            raise AssertionError("supplied fingerprint should avoid PDF rehash")
-        return pageindex_ingest_hook._sha256_file.__wrapped__(path) if hasattr(pageindex_ingest_hook._sha256_file, "__wrapped__") else hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-    monkeypatch.setattr(pageindex_ingest_hook, "_sha256_file", no_pdf_sha256)
-    result = pageindex_ingest_hook.hook_pageindex_index(pdf, md_path=md, pdf_fingerprint="supplied-fp")
-    assert result["status"] == "completed"
-    assert f"paper.pdf" in json.loads(manifest.read_text(encoding="utf-8"))["indexed"]
-
-
-def test_pageindex_sync_all_does_not_replace_fresh_pdf_tree_with_derived_markdown(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    raw_dir = root / "research-wiki" / "raw" / "papers"
-    raw_dir.mkdir(parents=True)
-    pdf = tmp_path / "paper.pdf"
-    _write_pdf(pdf, "1 Introduction\n\nA paper body with enough text for PageIndex extraction.")
-    md = raw_dir / "paper.md"
-    md.write_text("# Introduction\n\n" + ("same extracted text. " * 20), encoding="utf-8")
-    first = pageindex_ingest_hook.hook_pageindex_index(pdf, md_path=md, pdf_fingerprint="fp")
-    assert first["status"] == "completed"
-    tree_bytes = (trees / "paper.tree.json").read_bytes()
-
-    calls = {"hook": 0}
-    real_hook = pageindex_ingest_hook.hook_pageindex_index
-    def counting_hook(*args, **kwargs):
-        calls["hook"] += 1
-        return real_hook(*args, **kwargs)
-    monkeypatch.setattr(pageindex_ingest_hook, "hook_pageindex_index", counting_hook)
-    pageindex_ingest_hook.sync_all_raw_papers()
-    assert calls["hook"] == 0
-    assert (trees / "paper.tree.json").read_bytes() == tree_bytes
-
-
-def test_pageindex_symlink_alias_does_not_migrate_to_target_identity(tmp_path, monkeypatch):
-    root, trees, mds, manifest = _isolate_pageindex(tmp_path, monkeypatch)
-    target = tmp_path / "targetname.md"
-    target.write_text("# Introduction\n\n" + ("target text. " * 30), encoding="utf-8")
-    alias = tmp_path / "alias.md"
-    alias.symlink_to(target)
-    result = pageindex_ingest_hook.hook_pageindex_index(alias)
-    assert result["status"] == "completed"
-    assert (trees / "alias.tree.json").is_file()
-    assert not (trees / "targetname.tree.json").exists()
-    data = json.loads(manifest.read_text(encoding="utf-8"))
-    assert "alias.md" in data["indexed"]
-    assert "targetname.md" not in data["indexed"]
 
 
 def test_raw_publish_os_replace_error_is_error_not_no_text(tmp_path, monkeypatch):
@@ -787,41 +465,24 @@ def test_raw_publish_os_replace_error_is_error_not_no_text(tmp_path, monkeypatch
     assert not target.exists()
 
 
-def test_update_index_failure_is_not_completion_marked(tmp_path, monkeypatch):
-    ext, pdf_root, raw_dir, out_dir, _ = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
-    pdf = pdf_root / "paper.pdf"
-    _write_pdf(pdf, "index failure")
-    monkeypatch.setattr(ext, "update_wiki_indexes", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("index exploded")))
-    state = PipelineState(tmp_path / "state.json")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
-    assert result["error"] == 1
-    assert result["ok"] == 0
-    assert "index update failed" in result["errors"][0]["error"]
-    assert state.stats().get("ingest", 0) == 0
-
-
 def test_outputs_valid_rejects_arbitrary_checkpoint_paths(tmp_path):
     raw = tmp_path / "raw.md"
     summary = tmp_path / "summary.md"
-    tree = tmp_path / "tree.json"
-    for path in [raw, summary, tree]:
+    for path in [raw, summary]:
         path.write_text("x" * 200, encoding="utf-8")
-    paths = {"raw": raw, "summary": summary, "tree": tree}
+    paths = {"raw": raw, "summary": summary}
     payload = {
         "schema": 2,
         "paper_id": "pid",
         "input_fingerprint": "fp",
-        "flags": {"skip_summary": False, "skip_pageindex": False},
-        "paths": {"raw": str(tmp_path / "elsewhere.md"), "summary": str(summary.resolve()), "tree": str(tree.resolve())},
+        "flags": {"skip_summary": False},
+        "paths": {"raw": str(tmp_path / "elsewhere.md"), "summary": str(summary.resolve())},
         "stamps": {
             "raw": list(ingest_parallel._stat_stamp(raw)),
             "summary": list(ingest_parallel._stat_stamp(summary)),
-            "tree": list(ingest_parallel._stat_stamp(tree)),
         },
     }
-    assert not ingest_parallel._outputs_valid(payload, "pid", paths, skip_summary=False, skip_pageindex=False, input_fingerprint="fp")
+    assert not ingest_parallel._outputs_valid(payload, "pid", paths, skip_summary=False, input_fingerprint="fp")
 
 
 def test_cli_dedupes_explicit_pdf_files_in_input_order_for_dry_run(tmp_path, capsys):
@@ -849,24 +510,21 @@ def test_top_level_overlong_name_gets_collision_safe_bounded_id(tmp_path):
     pid = paper_id_for(pdf, root)
     assert pid != pdf.stem
     assert "--" in pid
-    for suffix in [".md", ".summary.json", ".tree.json"]:
+    for suffix in [".md", ".summary.json"]:
         assert len((pid + suffix).encode("utf-8")) < 220
-
-
 
 
 def test_force_with_prepass_does_not_extract_same_pdf_twice(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "force prepass")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     state = PipelineState(tmp_path / "state.json")
-    prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, True, state, False, fp_map)
+    prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, True, state, fp_map=fp_map)
     assert prepass["prepass_ok"] == 1
     assert extract_calls["extract"] == 1
     result = asyncio.run(ingest_parallel._run_all(
-        [pdf], ext, state, 1, False, True, False, False, fp_map, prepass_used=True
+        [pdf], ext, state, 1, True, True, False, fp_map=fp_map, prepass_used=True
     ))
     assert result["ok"] == 1
     assert extract_calls["extract"] == 1
@@ -874,46 +532,38 @@ def test_force_with_prepass_does_not_extract_same_pdf_twice(tmp_path, monkeypatc
 
 def test_cached_raw_replaced_during_processing_is_deferred_not_completion_marked(tmp_path, monkeypatch):
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "paper.pdf"
     _write_pdf(pdf, "stable input")
-    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_map = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     state = PipelineState(tmp_path / "state.json")
-    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
-    assert first["ok"] == 1
+    prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, False, state, fp_map=fp_map)
+    assert prepass["prepass_ok"] == 1
     pid = fp_map[pdf]["paper_id"]
-    summary = out_dir / "uncategorized" / f"{pid}.md"
     raw = raw_dir / f"{pid}.md"
-    summary.unlink()
 
-    original_summary = ext._generate_and_validate_summary
-    def corrupting_summary(*args, **kwargs):
+    def corrupting_worker(*args, **kwargs):
         raw.write_text("externally replaced raw", encoding="utf-8")
-        return original_summary(*args, **kwargs)
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", corrupting_summary)
-    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_map))
+        return "ok", {"paper_id": pid, "raw_path": str(raw)}
+
+    monkeypatch.setattr(ingest_parallel, "_process_one", corrupting_worker)
+    result = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_map))
     assert result["deferred_provider"] == 1
     assert result["ok"] == 0
     paths = ext.paper_paths(pdf, pid)
-    cached = state.get("ingest", ingest_parallel._ingest_slot(paths))
-    assert not ingest_parallel._outputs_valid(
-        cached["payload"], pid, paths,
-        skip_summary=False, skip_pageindex=False, allow_no_text=True,
-        input_fingerprint=fp_map[pdf]["ingest_fp"], raw_fingerprint=fp_map[pdf]["raw_fp"],
-    )
+    # A deferred paper must not leave a completion mark a later run would trust.
+    assert state.get("ingest", ingest_parallel._ingest_slot(paths)) is None
 
 
 def test_raw_prepass_version_is_v10_and_bump_invalidates_fingerprints(tmp_path, monkeypatch):
     assert ingest_parallel.RAW_PREPASS_VERSION == "raw-prepass:v10-digital-fidelity"
 
     ext, pdf_root, raw_dir, out_dir, extract_calls = _extractor(tmp_path, monkeypatch)
-    _fake_pageindex(tmp_path, monkeypatch)
     pdf = pdf_root / "fidelity_paper.pdf"
     _write_pdf(pdf, "digital fidelity fingerprint check " * 10)
 
     state = PipelineState(tmp_path / "state.json")
-    fp_v10 = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
-    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, False, False, False, False, fp_v10))
+    fp_v10 = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
+    first = asyncio.run(ingest_parallel._run_all([pdf], ext, state, 1, True, False, False, fp_map=fp_v10))
     assert first["ok"] == 1
     assert extract_calls["extract"] == 1
 
@@ -923,16 +573,16 @@ def test_raw_prepass_version_is_v10_and_bump_invalidates_fingerprints(tmp_path, 
     assert cached is not None
 
     monkeypatch.setattr(ingest_parallel, "RAW_PREPASS_VERSION", "raw-prepass:v11-test-bump")
-    fp_bumped = ingest_parallel._run_fingerprint_map([pdf], pdf_root, False, False)
+    fp_bumped = ingest_parallel._run_fingerprint_map([pdf], pdf_root, True)
     assert fp_bumped[pdf]["raw_fp"] != fp_v10[pdf]["raw_fp"]
     assert fp_bumped[pdf]["ingest_fp"] != fp_v10[pdf]["ingest_fp"]
     assert not ingest_parallel._outputs_valid(
         cached["payload"], pid, paths,
-        skip_summary=False, skip_pageindex=False, allow_no_text=True,
+        skip_summary=True, allow_no_text=True,
         input_fingerprint=fp_bumped[pdf]["ingest_fp"], raw_fingerprint=fp_bumped[pdf]["raw_fp"],
     )
 
-    prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, False, state, False, fp_bumped)
+    prepass = ingest_parallel._bulk_raw_prepass(ext, [pdf], 1, False, state, fp_map=fp_bumped)
     assert prepass["prepass_ok"] == 1
     assert extract_calls["extract"] == 2
 

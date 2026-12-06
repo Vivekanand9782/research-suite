@@ -72,12 +72,8 @@ def offline_dns(monkeypatch):
     return hosts
 
 
-@pytest.mark.parametrize(("command", "service"), [
-    ("scrape-hybrid", "General Compute"),
-    ("asta", "General Compute"),
-])
-def test_offline_research_commands_fail_without_backoff(
-    command, service, offline_dns, tmp_path, monkeypatch, capsys
+def test_offline_research_command_fails_without_backoff(
+    offline_dns, tmp_path, monkeypatch, capsys
 ):
     def unexpected_sleep(seconds):
         pytest.fail(f"Offline connection failure backed off for {seconds}s")
@@ -91,33 +87,25 @@ def test_offline_research_commands_fail_without_backoff(
     monkeypatch.setattr(genai_client, "_http_local", types.SimpleNamespace())
     monkeypatch.setattr(s2_api, "_s2_session_local", types.SimpleNamespace())
     output = tmp_path / "result"
-    options = ["--yes", "--rank-only", "--output-dir"] if command == "scrape-hybrid" else ["--output"]
-    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), command, "soil carbon", *options, str(output)])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(MAIN_PATH),
+            "scrape-hybrid",
+            "soil carbon",
+            "--yes",
+            "--rank-only",
+            "--output-dir",
+            str(output),
+        ],
+    )
 
-    with pytest.raises(SystemExit, match=rf"{command}: Could not connect to {service}"):
+    with pytest.raises(SystemExit, match=r"scrape-hybrid: Could not connect to LLM provider"):
         paper_main.main()
 
     assert offline_dns
     assert "RESULT" not in capsys.readouterr().out
-    if command != "scrape-hybrid":
-        assert not output.exists()
-
-
-@pytest.mark.parametrize("command", ["asta"])
-def test_synthesis_provider_error_is_not_exported_as_a_result(command, tmp_path, monkeypatch):
-    def generate(**kwargs):
-        if kwargs["contents"].startswith("You are an ASTA-v0"):
-            return types.SimpleNamespace(text='{"task_class": "scholar_qa"}')
-        raise genai_client.GeneralComputeError("General Compute request rejected with HTTP 400.")
-
-    monkeypatch.setattr(genai_client.ModelsService, "generate_content", lambda self, **kw: generate(**kw))
-    monkeypatch.setattr(s2_api, "search_papers", lambda *a, **kw: [])
-    output = tmp_path / "result.md"
-    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), command, "soil carbon", "--output", str(output)])
-
-    with pytest.raises(SystemExit, match=rf"{command}: General Compute request rejected"):
-        paper_main.main()
-    assert not output.exists()
 
 
 @pytest.mark.parametrize("resolver_status", [None, 404, 429, 503, "timeouts"])
@@ -367,22 +355,6 @@ def test_enrich_and_ingest_report_bad_input(command, args, message, tmp_path, mo
     assert "Traceback" not in output.out + output.err
 
 
-def test_asta_help_includes_output_option():
-    env = dict(os.environ)
-    env["PYTHONDONTWRITEBYTECODE"] = "1"
-    result = subprocess.run(
-        [sys.executable, str(MAIN_PATH), "asta", "--help"],
-        text=True,
-        capture_output=True,
-        env=env,
-        timeout=30,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "--output" in result.stdout
-
-
 def test_scrape_hybrid_help_includes_paper_search_controls():
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -515,7 +487,7 @@ def test_ingest_accepts_independent_pdf_entry_points(
     monkeypatch.setattr(
         sys,
         "argv",
-        [str(MAIN_PATH), "ingest", *source, "--workers", "2", "--skip-summary", "--skip-pageindex"],
+        [str(MAIN_PATH), "ingest", *source, "--workers", "2"],
     )
     paper_main.main()
     assert len(calls) == 1
@@ -526,8 +498,6 @@ def test_ingest_accepts_independent_pdf_entry_points(
     else:
         assert calls[0][1]["pdf_folder"] == pdf_dir.resolve()
     assert calls[0][1]["workers"] == 2
-    assert calls[0][1]["skip_summary"] is True
-    assert calls[0][1]["skip_pageindex"] is True
 
 
 def test_ingest_command_propagates_research_wiki_failure(tmp_path, monkeypatch):
@@ -782,7 +752,7 @@ def test_hybrid_query_propagates_research_wiki_failure(tmp_path, monkeypatch):
     assert exc_info.value.code == 7
 
 
-def test_hybrid_rank_only_skips_synthesis_and_direct_pdf_download(
+def test_hybrid_rank_only_skips_direct_pdf_download(
     tmp_path, monkeypatch
 ):
     calls = {}
@@ -792,7 +762,6 @@ def test_hybrid_rank_only_skips_synthesis_and_direct_pdf_download(
             calls["workers"] = max_workers
 
         def run_discovery(self, keywords, **kwargs):
-            calls["run_synthesis"] = kwargs["run_synthesis"]
             calls["mcp_enabled"] = kwargs["paper_search_mcp_enabled"]
             return _precision_result(
                 pdf_link="https://example.org/paper.pdf"
@@ -830,52 +799,9 @@ def test_hybrid_rank_only_skips_synthesis_and_direct_pdf_download(
 
     paper_main.main()
 
-    assert calls["run_synthesis"] is False
     assert calls["mcp_enabled"] is False
     assert calls["written"][0]["title"] == "Topic ranked paper"
     assert calls["output"].endswith("hybrid_final_to_download.md")
-
-
-def test_hybrid_synthesize_flag_enables_synthesis(tmp_path, monkeypatch):
-    """--synthesize opts back into the ASTA agents; without it (see
-    test_hybrid_rank_only_skips_synthesis) synthesis stays off by default."""
-    calls = {}
-
-    class FakeDiscovery:
-        def __init__(self, max_workers):
-            calls["workers"] = max_workers
-
-        def run_discovery(self, keywords, **kwargs):
-            calls["run_synthesis"] = kwargs["run_synthesis"]
-            return _precision_result()
-
-    monkeypatch.setattr(hybrid_discovery, "HybridDiscovery", FakeDiscovery)
-    monkeypatch.setattr(
-        paper_main.paper_parser,
-        "write_papers_to_markdown",
-        lambda papers, output: None,
-    )
-    # --rank-only keeps the test off the download path; synthesis is decided
-    # by --synthesize independently and captured inside run_discovery.
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            str(MAIN_PATH),
-            "scrape-hybrid",
-            "topic",
-            "--output-dir",
-            str(tmp_path),
-            "--rank-only",
-            "--synthesize",
-            "--yes",
-            "--no-paper-search-mcp",
-        ],
-    )
-
-    paper_main.main()
-
-    assert calls["run_synthesis"] is True
 
 
 def test_hybrid_cli_rejects_metadata_less_threshold_only_results(
@@ -1021,7 +947,7 @@ def test_scrape_inciteful_is_review_only_even_with_forged_auto_label(
     assert [p["title"] for p in writes["inciteful_review.md"]] == [
         "Forged Inciteful result"
     ]
-    assert writes["inciteful_final_to_download.md"] == []
+    assert "inciteful_final_to_download.md" not in writes
 
 
 @pytest.mark.parametrize("command,source", [
@@ -1103,42 +1029,6 @@ def test_scrape_inciteful_rejects_invalid_seed_input(tmp_path, monkeypatch, kind
         paper_main.main()
     assert exc.value.code == 2
     assert not (tmp_path / "output").exists()
-
-
-@pytest.mark.parametrize("kind", ["missing", "wrong-extension"])
-def test_generate_seeds_rejects_invalid_input(tmp_path, monkeypatch, kind):
-    source = tmp_path / ("seeds.txt" if kind == "wrong-extension" else "missing.md")
-    if kind != "missing":
-        source.write_text("## Seed\n", encoding="utf-8")
-    output = tmp_path / "output"
-    monkeypatch.setattr(sys, "argv", [
-        str(MAIN_PATH), "generate-seeds", str(source), "--output-dir", str(output),
-    ])
-    with pytest.raises(SystemExit) as exc:
-        paper_main.main()
-    assert exc.value.code == 2
-    assert not output.exists()
-
-
-def test_generate_seeds_writes_positive_and_empty_negative_bibs(tmp_path, monkeypatch):
-    source = tmp_path / "enriched.md"
-    source.write_text(
-        "## Synthetic Wheat Study\n\n"
-        "**Title**: Synthetic Wheat Study\n"
-        "**Authors**: Fixture Author\n"
-        "**Year**: 2026\n\n---\n",
-        encoding="utf-8",
-    )
-    output = tmp_path / "output"
-    monkeypatch.setattr(sys, "argv", [
-        str(MAIN_PATH), "generate-seeds", str(source), "--output-dir", str(output),
-    ])
-    paper_main.main()
-
-    positive = (output / "positive_seeds.bib").read_text(encoding="utf-8")
-    negative = (output / "negative_seeds.bib").read_text(encoding="utf-8")
-    assert "Synthetic Wheat Study" in positive
-    assert "Negative seeds: 0 papers" in negative
 
 
 def test_prepare_download_markdown_accepts_doi_list_file(tmp_path, monkeypatch):

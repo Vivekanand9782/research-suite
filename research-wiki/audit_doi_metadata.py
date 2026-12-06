@@ -66,7 +66,6 @@ class RateLimiter:
 _FETCH_LIMITER = RateLimiter(REQUEST_INTERVAL)
 TITLE_SIM_THRESHOLD = 0.95
 TITLE_JACCARD_MIN = 0.5
-SLUG_JACCARD_MIN = 0.4
 
 
 def normalize_doi(value):

@@ -41,10 +41,6 @@ class KeyRotator:
         self._depleted: set[str] = set()  # rate-limited (recoverable, 429)
         self._exhausted: set[str] = set()  # permanently dead keys (403 / invalid)
 
-    @property
-    def total_capacity(self) -> int:
-        return len(self._keys) * MAX_PER_KEY
-
     def has_live_keys(self) -> bool:
         with self._lock:
             return any(k not in self._exhausted for k in self._keys)

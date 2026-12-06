@@ -587,7 +587,6 @@ def test_audit_cited_sentences_ignores_flagged_and_unresolved_passages(tmp_path,
 
 
 def test_process_single_pdf_and_prompts_enforce_unresolved_and_partial_fidelity(tmp_path, monkeypatch):
-    import lint_wiki
     import pdf_extractor
     import prompts
 
@@ -626,13 +625,8 @@ def test_process_single_pdf_and_prompts_enforce_unresolved_and_partial_fidelity(
     ext.output_folder = out_dir
     ext.text_folder = raw_dir
     ext.logger = _NoopLogger()
-    monkeypatch.setattr(ext, "populate_wiki_nodes", lambda *_a, **_kw: None)
-    monkeypatch.setattr(ext, "update_wiki_indexes", lambda *_a, **_kw: None)
-    monkeypatch.setattr(pdf_extractor, "_resolve_verified_metadata", lambda *_a, **_kw: (None, {}))
-    monkeypatch.setattr(pdf_extractor, "_resolve_citation_bundle", lambda *_a, **_kw: None)
-    monkeypatch.setattr(lint_wiki, "validate_source_page", lambda *_a, **_kw: [])
 
-    # 1. Unresolved PDF: manifest marks unresolved -> skipped_low_fidelity & skipped_no_text, zero LLM calls
+    # 1. Unresolved PDF: manifest marks unresolved -> skipped_low_fidelity & skipped_no_text
     unres_pdf = pdf_root / "scanned_1982.pdf"
     unres_pdf.write_bytes(b"%PDF-1.4\n")
     (tmp_path / "raw" / "extraction_fidelity_manifest.json").write_text(
@@ -653,21 +647,13 @@ def test_process_single_pdf_and_prompts_enforce_unresolved_and_partial_fidelity(
         encoding="utf-8",
     )
 
-    llm_calls = []
-
-    def fail_summary(*_a, **_kw):
-        llm_calls.append("called")
-        raise AssertionError("LLM summarization must not run on unresolved PDF")
-
     monkeypatch.setattr(ext, "_extract_raw_text", lambda *_a, **_kw: "")
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", fail_summary)
-    res_unres = ext.process_single_pdf(unres_pdf, "uncategorized", skip_summary=False, skip_pageindex=True)
+    res_unres = ext.process_single_pdf(unres_pdf, "uncategorized", skip_summary=True)
     assert res_unres["skipped_no_text"] is True
     assert res_unres["skipped_low_fidelity"] is True
     assert res_unres["extraction_status"] == "unresolved"
-    assert llm_calls == []
 
-    # 2. Partial PDF: warning forwarded to summary generator & fidelity metadata stamped onto wiki page
+    # 2. Partial PDF: raw-only path is not gated and returns the raw markdown path
     partial_pdf = pdf_root / "partial_2025.pdf"
     partial_pdf.write_bytes(b"%PDF-1.4\n")
     partial_raw = (
@@ -681,31 +667,10 @@ def test_process_single_pdf_and_prompts_enforce_unresolved_and_partial_fidelity(
         + ("Nitrogen fixation field results on digital page one. " * 6)
         + "\n\n<!-- pdf_page: 2 status=unresolved reason=image_only_low_text -->\n"
     )
-    seen_warnings = []
-
-    def ok_summary(full_text, pdf_name, extracted_doi=None, api_metadata=None, *, extraction_warning=""):
-        seen_warnings.append(extraction_warning)
-        return (
-            "---\n"
-            "tags: [nitrogenase]\n"
-            "type: source\n"
-            "date_created: 2026-12-06\n"
-            "date_updated: 2026-12-06\n"
-            "source_count: 1\n"
-            "---\n\n"
-            "## Title & Metadata\nPartial Study\n\n"
-            "## Abstract Summary\nPage 1 findings.\n"
-        )
 
     monkeypatch.setattr(ext, "_extract_raw_text", lambda *_a, **_kw: partial_raw)
-    monkeypatch.setattr(ext, "_generate_and_validate_summary", ok_summary)
-    res_partial = ext.process_single_pdf(partial_pdf, "uncategorized", skip_summary=False, skip_pageindex=True)
-    assert len(seen_warnings) == 1
-    assert "extraction_status=partial" in seen_warnings[0]
-    assert "2, 3" in seen_warnings[0]
-    assert str(partial_pdf) in seen_warnings[0]
-
-    wiki_md = Path(res_partial["md_file"]).read_text(encoding="utf-8")
-    assert 'extraction_status: "partial"' in wiki_md
-    assert "extraction_flagged_pages: [2, 3]" in wiki_md
-    assert 'extraction_flag_reasons: "p.2-3:image_only_low_text"' in wiki_md
+    res_partial = ext.process_single_pdf(partial_pdf, "uncategorized", skip_summary=True)
+    # The raw-only path must not be gated on partial fidelity and still routes
+    # the extracted markdown into the raw output path.
+    assert res_partial["raw_path"]
+    assert res_partial.get("skipped_no_text") is not True

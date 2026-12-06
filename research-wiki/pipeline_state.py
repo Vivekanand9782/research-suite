@@ -20,9 +20,7 @@ Public API
 >>> from pipeline_state import PipelineState, fingerprint_file
 >>> state = PipelineState()
 >>> fp = fingerprint_file(pdf_path, "extractor:v3", "prompt:summary-v2")
->>> if state.is_done("extract", fp):
-...     pass  # skip
->>> else:
+>>> if state.get("extract", fp) is None:
 ...     result = run_extract(pdf_path)
 ...     state.mark_done("extract", fp, payload={"output": str(out)})
 >>> state.save()
@@ -241,10 +239,6 @@ class PipelineState:
                         tmp_path.unlink(missing_ok=True)
 
     # ─── core API ──────────────────────────────────────────────────────────
-    def is_done(self, step: str, fp: str) -> bool:
-        with self._lock:
-            return fp in self._data.get(step, {})
-
     def mark_done(self, step: str, fp: str, payload: Any = None) -> None:
         with self._lock:
             self._deleted.discard((step, fp))
@@ -289,10 +283,6 @@ class PipelineState:
                 del bucket[fp]
                 return 1
             return 0
-
-    def steps(self) -> list[str]:
-        with self._lock:
-            return sorted(self._data.keys())
 
     def stats(self) -> dict[str, int]:
         with self._lock:

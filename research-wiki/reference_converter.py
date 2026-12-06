@@ -99,8 +99,6 @@ def _raw_ref_to_text(raw_ref: str, index: int = 1) -> str:
     return f"[{index}] {raw_ref}"
 
 
-RAW_REF_TITLE_RE = re.compile(r"(?:^|\s)\d{4}[.)]\s*(.*)")
-
 def convert_references(raw_text: str, mode: str) -> str:
     """Convert raw references to the target format."""
     refs = _split_references(raw_text)

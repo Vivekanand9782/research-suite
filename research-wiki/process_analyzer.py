@@ -30,8 +30,6 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-import yaml
-
 import config  # noqa: F401
 from genai_client import get_ai_response
 
@@ -89,21 +87,8 @@ KIND_HELP = {
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Graph loading (shared shape with tour_builder)
+# Graph loading
 # ─────────────────────────────────────────────────────────────────────────────
-def _read_frontmatter(text: str) -> dict:
-    if not text.startswith("---"):
-        return {}
-    end = text.find("\n---", 3)
-    if end < 0:
-        return {}
-    try:
-        data = yaml.safe_load(text[3:end]) or {}
-        return data if isinstance(data, dict) else {}
-    except yaml.YAMLError:
-        return {}
-
-
 def _slugify(s: str) -> str:
     s = re.sub(r"[^\w\s-]", "", s.lower())
     s = re.sub(r"[\s_-]+", "-", s).strip("-")

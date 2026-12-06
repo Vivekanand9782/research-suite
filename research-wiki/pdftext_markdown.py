@@ -135,7 +135,7 @@ def _line_text(line: dict) -> str:
 
 
 def _line_height(line: dict) -> float:
-    x1, y1, x2, y2 = line.get("bbox", (0, 0, 0, 0))
+    _, y1, _, y2 = line.get("bbox", (0, 0, 0, 0))
     return max(0.0, y2 - y1)
 
 

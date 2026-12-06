@@ -2,7 +2,7 @@
 
 Single source of truth for LLM models, provider endpoints, credentials,
 context windows, and token limits across all subprojects (paper_agent,
-research-wiki, PageIndex, scripts, exam_prep).
+research-wiki, scripts).
 
 Updating the model or provider here (or via LLM_MODEL/LLM_PROVIDER in .env)
 automatically applies to all consumers across the repository.
@@ -30,33 +30,6 @@ load_dotenv(WORKSPACE_ROOT / ".env", override=False)
 # ─────────────────────────────────────────────────────────────────────────────
 
 PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
-    "justwoker": {
-        "name": "Justwoker (Scrapped / Non-Functional)",
-        "base_url": "https://api.justwoker.icu/v1",
-        "default_model": "claude-opus-5-thinking",
-        "default_long_context_model": "claude-opus-5-thinking",
-        "env_key_names": ["JUSTWOKER_API_KEY", "LLM_API_KEYS", "LLM_API_KEY"],
-        "active": False,
-        "disabled": True,
-        "disabled_reason": "Justwoker (api.justwoker.icu) is permanently non-functional: Cloudflare WAF HTTP 403 challenge on chat completions and empty /v1/models list. Decommissioned and scrapped.",
-    },
-    "general_compute": {
-        "name": "General Compute",
-        "base_url": "https://api.generalcompute.com/v1",
-        "default_model": "minimax-m2.7",
-        "default_long_context_model": "minimax-m2.7",
-        "env_key_names": ["GENERAL_COMPUTE_API_KEYS", "GENERAL_COMPUTE_API_KEY", "LLM_API_KEYS", "LLM_API_KEY"],
-    },
-    "hcnsec": {
-        "name": "HCN SEC (Archived / Inactive)",
-        "base_url": "https://api.hcnsec.cn/v1",
-        "default_model": "kat-coder-pro-v2.5",
-        "default_long_context_model": "kat-coder-pro-v2.5",
-        "env_key_names": ["HCN_SEC_API_KEYS", "HCN_SEC_API_KEY", "HCNSEC_KEYS"],
-        "active": False,
-        "disabled": True,
-        "disabled_reason": "HCN SEC (api.hcnsec.cn) unrouted / HTTP 401 authentication rejection. Archived as inactive.",
-    },
     "openai": {
         "name": "OpenAI",
         "base_url": "https://api.openai.com/v1",
@@ -64,55 +37,23 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "default_long_context_model": "gpt-4o",
         "env_key_names": ["OPENAI_API_KEY", "OPENAI_API_KEYS", "LLM_API_KEYS", "LLM_API_KEY"],
     },
-    "deepseek": {
-        "name": "DeepSeek Official",
-        "base_url": "https://api.deepseek.com/v1",
-        "default_model": "deepseek-chat",
-        "default_long_context_model": "deepseek-chat",
-        "env_key_names": ["DEEPSEEK_API_KEY", "DEEPSEEK_API_KEYS", "LLM_API_KEYS", "LLM_API_KEY"],
-    },
-    "groq": {
-        "name": "Groq",
-        "base_url": "https://groq.com/openai/v1",
-        "default_model": "llama-3.3-70b-versatile",
-        "default_long_context_model": "llama-3.3-70b-versatile",
-        "env_key_names": ["GROQ_API_KEY", "GROQ_API_KEYS", "LLM_API_KEYS", "LLM_API_KEY"],
-    },
-    "ollama": {
-        "name": "Ollama Local",
-        "base_url": "http://localhost:11434/v1",
-        "default_model": "llama3.1:latest",
-        "default_long_context_model": "llama3.1:latest",
-        "env_key_names": ["OLLAMA_API_KEY", "LLM_API_KEY"],
-    },
-    "apinex": {
-        "name": "APInex",
-        "base_url": "https://api.apinex.bond/v1",
-        "default_model": "deepseek-v4-flash",
-        "default_long_context_model": "deepseek-v4-flash",
-        "env_key_names": ["APINEX_API_KEY", "LLM_API_KEYS", "LLM_API_KEY"],
-    },
     "custom": {
         "name": "Custom OpenAI-Compatible Endpoint",
-        "base_url": "https://api.generalcompute.com/v1",
-        "default_model": "minimax-m2.7",
-        "default_long_context_model": "minimax-m2.7",
+        "base_url": "",
+        "default_model": "",
+        "default_long_context_model": "",
         "env_key_names": ["LLM_API_KEYS", "LLM_API_KEY"],
     },
-    "bluesminds": {
-        "name": "Bluesminds (Archived / Inactive)",
-        "base_url": "https://api.bluesminds.com/v1",
-        "default_model": "gpt-5.6-terra",
-        "default_long_context_model": "gpt-5.6-terra",
-        "env_key_names": ["BLUESMINDS_API_KEY", "BLUESMINDS_API_KEYS", "LLM_API_KEYS", "LLM_API_KEY"],
-        "active": False,
-        "disabled": True,
-        "disabled_reason": "Bluesminds proxy endpoints suffer from high latency, TLS timeouts, and queue stalls. Archived as inactive.",
+    "anthropic": {
+        "name": "Anthropic (OpenAI-compatible shim)",
+        "base_url": "",
+        "default_model": "",
+        "default_long_context_model": "",
+        "env_key_names": ["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEYS", "LLM_API_KEYS", "LLM_API_KEY"],
     },
 }
-
-DEFAULT_PROVIDER = "general_compute"
-FALLBACK_MODEL = "minimax-m2.7"
+DEFAULT_PROVIDER = "custom"
+FALLBACK_MODEL = "gpt-4o"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -199,20 +140,16 @@ SUPPORTED_MODEL_PRESETS: frozenset[str] = frozenset(
 
 _BASE_URL_PROVIDERS = {
     "LLM_BASE_URL": "custom",
-    "AEROLINK_BASE_URL": "custom",
-    "HCN_SEC_BASE_URL": "hcnsec",
-    "GENERAL_COMPUTE_BASE_URL": "general_compute",
+    "ANTHROPIC_BASE_URL": "anthropic",
     "OPENAI_API_BASE": "openai",
 }
 _PROVIDER_HOSTS = {
     urlsplit(preset["base_url"]).hostname: provider
     for provider, preset in PROVIDER_PRESETS.items()
-    if provider != "custom"
+    if provider != "custom" and preset.get("base_url")
 }
 _PROVIDER_HOSTS.update({
-    "api.groq.com": "groq",
-    "openrouter.ai": "openrouter",
-    "127.0.0.1": "ollama",
+    "api.anthropic.com": "anthropic",
 })
 
 
@@ -228,10 +165,8 @@ def get_provider_for_base_url(base_url: str) -> str | None:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
         raise ValueError("Invalid LLM base URL")
     provider = _PROVIDER_HOSTS.get(parsed.hostname)
-    if parsed.scheme == "http" and provider not in {None, "ollama"}:
+    if parsed.scheme == "http" and provider is not None:
         raise ValueError("Cloud LLM provider endpoints require HTTPS")
-    if provider == "ollama" and port != 11434:
-        return None
     return provider
 
 
@@ -259,7 +194,7 @@ def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoin
         provider = host_provider or owner
         if configured and provider != configured:
             return _ProviderRoute("custom", base, "custom")
-        model_owner = "aerolink" if not host_provider and env_name == "AEROLINK_BASE_URL" else provider
+        model_owner = provider
         return _ProviderRoute(provider, base, model_owner)
     if configured:
         return _ProviderRoute(configured, preset["base_url"], configured)
@@ -303,10 +238,8 @@ def get_chat_completions_url() -> str:
 
 
 _PROVIDER_MODEL_PREFIXES = {
-    "aerolink": "AEROLINK",
-    "hcnsec": "HCN_SEC",
-    "general_compute": "GENERAL_COMPUTE",
     "openai": "OPENAI",
+    "anthropic": "ANTHROPIC",
 }
 
 
@@ -404,12 +337,6 @@ def get_request_credentials() -> tuple[str, list[str]]:
     return _normalize_base_url(route.base_url, "chat/completions"), _read_provider_keys(route.provider, environ)
 
 
-def get_primary_api_key() -> str:
-    """Return the first available API key or empty string."""
-    keys = get_api_keys()
-    return keys[0] if keys else ""
-
-
 def get_max_output_tokens(model: str | None = None) -> int:
     """Return max completion token ceiling for a model."""
     m = model or get_model()
@@ -420,7 +347,7 @@ def get_max_output_tokens(model: str | None = None) -> int:
     else:
         limit = 8192
 
-    env_override = os.environ.get("LLM_MAX_OUTPUT_TOKENS") or os.environ.get("GENERAL_COMPUTE_MAX_OUTPUT_TOKENS")
+    env_override = os.environ.get("LLM_MAX_OUTPUT_TOKENS")
     if env_override and env_override.strip().isdigit():
         return int(env_override)
 

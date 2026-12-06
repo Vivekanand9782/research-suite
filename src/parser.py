@@ -16,7 +16,6 @@ import socket
 import tempfile
 import threading
 import uuid
-import mimetypes
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
@@ -1863,57 +1862,6 @@ def fetch_pdf_from_unpaywall_api(doi, output_path):
     )
 
 
-# ---------------------------------------------------------------------------
-# Shadow-library download tier (Sci-Hub)
-# ---------------------------------------------------------------------------
-# Always enabled.  Each resolver tries its own live-mirror list; mirrors are
-# verified HTTP-200 at configuration time and flagged for concurrency support.
-# Dual-threaded fetch for concurrency-capable mirrors; single-thread fallback
-# otherwise.  If the mirror list cannot be built (no network at startup) we
-# fall back to a curated hard-coded set and note that in the stderr log.
-# ---------------------------------------------------------------------------
-
-# Mirrors: (base_url, supports_concurrency)
-#   base_url        – root of the shadow-library instance (no trailing slash)
-#   supports_concurrency – whether the mirror tolerates HEAD + range requests
-SCIHUB_MIRRORS: tuple[tuple[str, bool], ...] = (
-    ("https://sci.bban.top/pdf", True),
-    ("https://sci-hub.wf", False),
-    ("https://sci-hub.ren", False),
-    ("https://sci-hub.st", False),
-    ("https://sci-hub.ru", False),
-)
-SCINET_MIRRORS: tuple[tuple[str, bool], ...] = (
-    ("https://sci-net.nl", False),
-    ("https://sci-net.xyz", False),
-)
-ANNAS_ARCHIVE_MIRRORS: tuple[tuple[str, bool], ...] = (
-    ("https://annas-archive.gl", True),
-    ("https://annas-archive.cc", True),
-)
-_LIBGEN_BASE = "https://libgen.is"
-
-
-def _get_latest_mirrors() -> dict[str, tuple[tuple[str, bool], ...]]:
-    """Return mirror dicts for all shadow libraries.
-
-    Currently returns the embedded lists (which are kept current in source).
-    A future enhancement can swap in a remote JSON mirror feed; the fallback
-    to the hard-coded tuples below keeps the resolver functional offline.
-    """
-    return {
-        "scihub": SCIHUB_MIRRORS,
-        "scinet": SCINET_MIRRORS,
-        "annas_archive": ANNAS_ARCHIVE_MIRRORS,
-    }
-
-
-# ── Sci-Hub ──────────────────────────────────────────────────────────────────
-
-def _try_scihub(doi: str, output_path: str) -> tuple[bool, str | None]:
-    """Inert, fail-closed compatibility shim; Sci-Hub downloads were removed."""
-    return False, None
-
 def fetch_pdf_from_mcp(doi, title, output_path):
     """Optional MCP URL resolver; off by default to avoid direct-provider repeats."""
     if not _MCP_DOWNLOAD_ENABLED:
@@ -2764,8 +2712,6 @@ def ingest_downloaded_pdfs(
     pdf_paths,
     *,
     pdf_folder=None,
-    skip_summary=None,
-    skip_pageindex=None,
     output_folder=None,
     text_folder=None,
     force=False,
@@ -2806,24 +2752,12 @@ def ingest_downloaded_pdfs(
     resolved_pdf_folder = Path(
         pdf_folder or config.SHARED_PDF_DIR
     ).expanduser().resolve()
-    use_skip_summary = (
-        _env_flag("PAPER_AGENT_AUTO_INGEST_SKIP_SUMMARY", False)
-        if skip_summary is None
-        else bool(skip_summary)
-    )
-    use_skip_pageindex = (
-        _env_flag("PAPER_AGENT_AUTO_INGEST_SKIP_PAGEINDEX", False)
-        if skip_pageindex is None
-        else bool(skip_pageindex)
-    )
 
     _safe_print(f"[*] Ingesting {len(valid_pdfs)} PDF(s) into Research Wiki...")
     try:
         returncode = wiki_bridge.ingest_pdfs(
             valid_pdfs,
             pdf_folder=resolved_pdf_folder,
-            skip_summary=use_skip_summary,
-            skip_pageindex=use_skip_pageindex,
             output_folder=output_folder,
             text_folder=text_folder,
             python_bin=python_bin,

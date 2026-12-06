@@ -301,7 +301,6 @@ def test_non_interactive_yes_cannot_bypass_invalid_query_contract(tmp_path, monk
             "potato genome editing transgene free",
             output_dir=str(tmp_path),
             non_interactive=True,
-            run_synthesis=False,
             paper_search_mcp_enabled=False,
         )
 
@@ -636,7 +635,6 @@ def test_no_stage2_seed_returns_review_state_never_threshold_only_download(
         output_dir=str(tmp_path),
         stage1_threshold=100,
         non_interactive=True,
-        run_synthesis=False,
         paper_search_mcp_enabled=False,
     )
 
@@ -849,7 +847,6 @@ def test_inciteful_channel_failure_makes_stage2_incomplete(
         output_dir=str(tmp_path),
         non_interactive=True,
         include_citations=False,
-        run_synthesis=False,
         paper_search_mcp_enabled=False,
     )
 
@@ -1163,7 +1160,6 @@ def test_run_discovery_filters_doi_less_candidate_before_expansion(
             "potato genome editing transgene free",
             output_dir=str(tmp_path),
             non_interactive=True,
-            run_synthesis=False,
             paper_search_mcp_enabled=False,
         )
 
