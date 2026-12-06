@@ -49,3 +49,24 @@ data/
 .source_titles.xlsx.lock
 *.pid
 *.log
+
+# Combined research-wiki & workspace artifacts
+.backup/
+.codegraph/
+.venv*/
+.gemini/
+.understand-anything/
+graphify-out/
+PageIndex/
+*.sqlite3*
+*.db
+*.docx
+~$*
+*-api.md
+bynara.md
+research-wiki/raw/
+research-wiki/wiki/
+research-wiki/benchmarks/sandbox/
+research-wiki/research_agent/output/
+research-wiki/generated_content/
+research-wiki/docs/ingestion_coding_agent_prompt.md

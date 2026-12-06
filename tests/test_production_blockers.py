@@ -800,7 +800,7 @@ def test_corpus_runner_rejects_unknown_only_slug(
         ["bash", str(ROOT / "scripts" / script_name)],
         env={
             **os.environ,
-            "ANTIGRAVITY_ROOT": str(ROOT.parent),
+            "ANTIGRAVITY_ROOT": str(ROOT),
             "PAPER_AGENT_PYTHON": sys.executable,
             "GENERAL_COMPUTE_API_KEYS": ",".join(
                 f"fixture-key-{index}" for index in range(6)
