@@ -58,6 +58,39 @@ from s2_api import (
 CROSSREF_BASE = "https://api.crossref.org"
 OPENLIBRARY_BASE = "https://openlibrary.org"
 
+
+def load_bib_entries(path):
+    """Parse a .bib file into plain entry dicts (bibtexparser v1+v2 compatible).
+
+    v1 exposes ``bibtexparser.load(file)`` with dict-style entries; v2
+    exposes ``bibtexparser.parse_file(path)`` with Entry objects. Returns a
+    list of dicts with keys: title, author, doi, isbn, year, journal,
+    publisher, ENTRYTYPE, abstract, key.
+    """
+    if bibtexparser is None:
+        raise RuntimeError("bibtexparser is required to parse .bib files")
+    if hasattr(bibtexparser, "load"):
+        with open(path, "r", encoding="utf-8") as bibfile:
+            bib_database = bibtexparser.load(bibfile)
+        return [dict(entry) for entry in bib_database.entries]
+    library = bibtexparser.parse_file(str(path))
+    entries = []
+    for entry in library.entries:
+        fields = {}
+        for name, field in entry.fields_dict.items():
+            try:
+                fields[str(name).lower()] = field.value
+            except Exception:
+                continue
+        try:
+            entry_type = entry.entry_type.value
+        except Exception:
+            entry_type = str(getattr(entry, "entry_type", ""))
+        fields["ENTRYTYPE"] = entry_type
+        fields["key"] = getattr(entry, "key", "")
+        entries.append(fields)
+    return entries
+
 _session_local = threading.local()
 
 
@@ -897,10 +930,8 @@ def run_enrichment(
                 "bibtexparser is required to enrich .bib files"
             )
         try:
-            with open(input_path_obj, "r", encoding="utf-8") as bibfile:
-                bib_database = bibtexparser.load(bibfile)
             entries = []
-            for entry in bib_database.entries:
+            for entry in load_bib_entries(input_path_obj):
                 entries.append({
                     "title": entry.get("title", "").strip("{}"),
                     "authors": entry.get("author", "").replace(" and ", "; "),

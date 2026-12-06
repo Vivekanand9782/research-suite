@@ -10,6 +10,7 @@ Optional environment overrides:
     RETRY_UNAVAILABLE=1     explicitly bypass the normal unavailable TTL
     DOWNLOAD_WORKERS=4      PDF download concurrency (default: 4)
     SKIP_DOWNLOAD=1         discovery only (no PDF fetching)
+    DOWNLOAD_ONLY=1         download PDFs without Research Wiki ingestion
 
 Never run this while a CRISPR or VPC job is active. Both corpora share API-key
 pools and the shared PDF manifest lock.
@@ -71,8 +72,9 @@ def _load_runtime_modules():
         sys.path.insert(0, src)
     import hybrid_discovery  # noqa: WPS433
     import parser as paper_parser  # noqa: WPS433
+    import wiki_bridge  # noqa: WPS433
 
-    return hybrid_discovery, paper_parser
+    return hybrid_discovery, paper_parser, wiki_bridge
 
 
 def _another_paper_agent_job_running():
@@ -232,7 +234,7 @@ def _result_summary(result):
 def _run_main():
     _configure_runtime_environment()
     try:
-        hybrid_discovery, paper_parser = _load_runtime_modules()
+        hybrid_discovery, paper_parser, wiki_bridge = _load_runtime_modules()
     except Exception as exc:
         print(f"[abort] Could not load Paper Agent runtime: {type(exc).__name__}: {exc}")
         return 1
@@ -254,6 +256,7 @@ def _run_main():
     only = os.environ.get("ONLY", "").strip()
     start_at = os.environ.get("START_AT", "").strip()
     skip_download = os.environ.get("SKIP_DOWNLOAD", "0") == "1"
+    download_only = os.environ.get("DOWNLOAD_ONLY", "0") == "1"
     workers = _download_workers()
     pdf_dir = Path(
         os.environ.get("SHARED_PDF_DIR", str(ROOT.parent / "data"))
@@ -269,9 +272,13 @@ def _run_main():
         "retry_unavailable_ttl="
         f"{os.environ.get('PAPER_AGENT_UNAVAILABLE_RETRY_DAYS', '30')}d"
     )
+    if download_only:
+        print("[*] DOWNLOAD_ONLY=1; Research Wiki ingestion is disabled.")
 
     totals = {"downloaded": 0, "unavailable": 0, "errors": 0}
     summary = []
+    ingest_entries = []
+    manifest_paths = [pdf_dir / "download_manifest.json"]
     started = not start_at
     selected = 0
     clean_access_outcomes = 0
@@ -390,9 +397,10 @@ def _run_main():
             print(f"  [!] precision validation failed: {type(exc).__name__}: {exc}")
             continue
 
+        result = None
         try:
             result = paper_parser.run_download(
-                str(final_list), str(pdf_dir), max_workers=workers
+                str(final_list), str(pdf_dir), max_workers=workers, auto_ingest=False
             )
         except KeyboardInterrupt as exc:
             interrupted = True
@@ -418,12 +426,19 @@ def _run_main():
             else:
                 summary.append((slug, "interrupted", 0, 0, 0))
             print("\n[stopped] Interrupted during download. Completed PDFs are saved.")
-            break
+            result = report
         except Exception as exc:
             failed = True
             summary.append((slug, "download-error", 0, 0, 0))
             print(f"  [!] download failed: {type(exc).__name__}: {exc}")
             continue
+
+        if isinstance(result, dict):
+            ingest_entries.extend(approved)
+            if result.get("manifest"):
+                manifest_paths.append(result["manifest"])
+        if interrupted:
+            break
 
         values = _result_summary(result)
         if values is None:
@@ -451,6 +466,26 @@ def _run_main():
             clean_access_outcomes += 1
         else:
             failed = True
+
+    if ingest_entries and not skip_download and not download_only:
+        try:
+            pdf_paths = wiki_bridge.downloaded_pdf_paths(
+                ingest_entries, manifest_paths
+            )
+            if pdf_paths:
+                print(
+                    f"[*] Ingesting {len(pdf_paths)} downloaded PDF(s) into Research Wiki..."
+                )
+                if wiki_bridge.ingest_pdfs(pdf_paths, pdf_folder=pdf_dir):
+                    failed = True
+                    print("[!] Research Wiki ingestion failed; downloaded PDFs remain saved.")
+            else:
+                print("[*] No accessible local PDFs to ingest into Research Wiki.")
+        except Exception as exc:
+            failed = True
+            print(f"[!] Research Wiki ingestion failed: {type(exc).__name__}: {exc}")
+    elif download_only:
+        print("[*] Download-only selected; Research Wiki ingestion skipped.")
 
     if selected == 0:
         failed = True

@@ -31,7 +31,13 @@ from requests.adapters import HTTPAdapter
 
 # Load local Paper Agent settings first, then the workspace root. Explicit process values win.
 _PAPER_AGENT_ROOT = Path(__file__).resolve().parents[1]
-_WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
+if (_PAPER_AGENT_ROOT / "research-wiki").is_dir() or (
+    not (_PAPER_AGENT_ROOT.parent / "research-wiki").is_dir()
+    and _PAPER_AGENT_ROOT.name not in {"paper_agent", "paper-downloader"}
+):
+    _WORKSPACE_ROOT = _PAPER_AGENT_ROOT
+else:
+    _WORKSPACE_ROOT = Path(__file__).resolve().parents[2]
 if str(_PAPER_AGENT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PAPER_AGENT_ROOT))
 if str(_WORKSPACE_ROOT) not in sys.path:

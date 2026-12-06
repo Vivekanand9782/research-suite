@@ -82,7 +82,11 @@ def test_propagation_to_subproject_configs():
     # Verify importing config in research-wiki and paper_agent reflects LLM_MODEL
     with patch.dict(os.environ, {"LLM_MODEL": "qwen-test-model"}, clear=True):
         rw_dir = WORKSPACE_ROOT / "research-wiki"
-        pa_dir = WORKSPACE_ROOT / "paper_agent" / "src"
+        pa_dir = (
+            WORKSPACE_ROOT / "src"
+            if (WORKSPACE_ROOT / "src").is_dir()
+            else WORKSPACE_ROOT / "paper_agent" / "src"
+        )
         if str(rw_dir) not in sys.path:
             sys.path.insert(0, str(rw_dir))
         if str(pa_dir) not in sys.path:

@@ -1,11 +1,11 @@
 # Research Wiki & Local RAG: Scientific Knowledge Graph & Retrieval Engine
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-441%20passed-success.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-700%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
-[![CI](https://github.com/Vivekanand9782/research-wiki/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-wiki/actions)
+[![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
 
-An autonomous scientific research knowledge graph and sub-millisecond local RAG platform. Ingests academic literature PDFs, generates structured 15-section Obsidian vaults with bidirectional `[[wikilinks]]`, provides sub-millisecond SQLite FTS5/BM25 retrieval with Section-Aware MMR, and executes multi-hop citation graph reasoning.
+Research Wiki is the local RAG component in the Paper Agent repository. It ingests academic PDFs, generates structured 15-section Obsidian vaults with bidirectional `[[wikilinks]]`, provides SQLite FTS5/BM25 retrieval with Section-Aware MMR, and executes multi-hop citation graph reasoning.
 
 ```
                     ┌────────────────────────────────┐
@@ -43,16 +43,17 @@ An autonomous scientific research knowledge graph and sub-millisecond local RAG 
 ### 1. Installation
 
 ```bash
-git clone https://github.com/Vivekanand9782/research-wiki.git
-cd research-wiki
+git clone https://github.com/Vivekanand9782/paper-downloader.git
+cd paper-downloader
 
 # Create and activate virtual environment
 python3 -m venv venv
 source venv/bin/activate
 
-# Install dependencies and package
+# Install both packages and their dependencies
 pip install -r requirements.txt
-pip install -e .
+pip install -e . -e research-wiki
+cd research-wiki
 ```
 
 ### 2. Configuration

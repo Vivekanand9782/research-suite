@@ -81,6 +81,388 @@ def test_scrape_hybrid_help_includes_paper_search_controls():
     assert "--paper-search-sources" in result.stdout
 
 
+@pytest.mark.parametrize("command", ["download", "scrape-hybrid"])
+def test_download_flows_expose_download_only_option(command):
+    env = dict(os.environ)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    result = subprocess.run(
+        [sys.executable, str(MAIN_PATH), command, "--help"],
+        text=True,
+        capture_output=True,
+        env=env,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--download-only" in result.stdout
+
+
+def test_prepare_download_markdown_accepts_doi_and_bibtex(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", str(tmp_path))
+    calls = []
+
+    def fake_enrichment(source, output, **kwargs):
+        calls.append((source, output, kwargs))
+        Path(output).write_text("## Fixture paper\n", encoding="utf-8")
+        return output
+
+    monkeypatch.setattr(paper_main.enricher, "run_enrichment", fake_enrichment)
+    doi_path = paper_main._prepare_download_markdown(
+        "https://doi.org/10.1234/Example", "user@example.org", 2
+    )
+    bib_path = tmp_path / "references.bib"
+    bib_path.write_text("@article{fixture, doi={10.1234/example}}\n", encoding="utf-8")
+    enriched_bib = paper_main._prepare_download_markdown(
+        str(bib_path), "user@example.org", 2
+    )
+
+    assert Path(doi_path).is_file()
+    assert "10.1234/example" in Path(calls[0][0]).read_text(encoding="utf-8")
+    assert Path(enriched_bib).is_file()
+    assert Path(calls[1][0]) == bib_path.resolve()
+    assert all(call[2]["skip_abstract"] for call in calls)
+
+
+@pytest.mark.parametrize("source_kind", ["doi", "bib"])
+def test_ingest_accepts_doi_or_bib_for_already_downloaded_pdf(
+    tmp_path, monkeypatch, source_kind
+):
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    pdf = pdf_dir / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", str(tmp_path))
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(pdf_dir))
+    enriched = tmp_path / "matched.md"
+    enriched.write_text("## Fixture paper\n", encoding="utf-8")
+    monkeypatch.setattr(
+        paper_main.enricher,
+        "run_enrichment",
+        lambda *args, **kwargs: str(enriched),
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "parse_md_entries",
+        lambda path: [{"doi": "10.1234/example", "title": "Fixture paper"}],
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "downloaded_pdf_paths",
+        lambda entries, manifests: [pdf.resolve()],
+    )
+    calls = []
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+    source = "10.1234/example"
+    if source_kind == "bib":
+        bib = tmp_path / "references.bib"
+        bib.write_text("@article{fixture, doi={10.1234/example}}\n", encoding="utf-8")
+        source = str(bib)
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(MAIN_PATH), "ingest", source, "--workers", "2"],
+    )
+    paper_main.main()
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("source_kind", ["pdf", "folder", "shared"])
+def test_ingest_accepts_independent_pdf_entry_points(
+    tmp_path, monkeypatch, source_kind
+):
+    pdf_dir = tmp_path / "pdfs"
+    pdf_dir.mkdir()
+    pdf = pdf_dir / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(pdf_dir))
+    calls = []
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+    source = {
+        "pdf": [str(pdf)],
+        "folder": [str(pdf_dir)],
+        "shared": [],
+    }[source_kind]
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(MAIN_PATH), "ingest", *source, "--workers", "2", "--skip-summary", "--skip-pageindex"],
+    )
+    paper_main.main()
+    assert len(calls) == 1
+    if source_kind == "pdf":
+        assert calls[0][0][0] == [str(pdf)]
+    elif source_kind == "folder":
+        assert calls[0][1]["pdf_folder"] == pdf_dir.resolve()
+    else:
+        assert calls[0][1]["pdf_folder"] == pdf_dir.resolve()
+    assert calls[0][1]["workers"] == 2
+    assert calls[0][1]["skip_summary"] is True
+    assert calls[0][1]["skip_pageindex"] is True
+
+
+def test_ingest_command_propagates_research_wiki_failure(tmp_path, monkeypatch):
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda *args, **kwargs: 7,
+    )
+    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), "ingest", str(pdf)])
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 7
+
+
+def test_ingest_doi_without_local_pdf_returns_not_found(tmp_path, monkeypatch):
+    enriched = tmp_path / "matched.md"
+    enriched.write_text("## Fixture paper\n", encoding="utf-8")
+    monkeypatch.setattr(
+        paper_main, "_prepare_download_markdown", lambda *args, **kwargs: str(enriched)
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "parse_md_entries",
+        lambda path: [{"doi": "10.1234/example", "title": "Fixture paper"}],
+    )
+    monkeypatch.setattr(paper_main.wiki_bridge, "downloaded_pdf_paths", lambda *a: [])
+    monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), "ingest", "10.1234/example"])
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 2
+
+
+@pytest.mark.parametrize(("download_only", "should_ingest"), [(False, True), (True, False)])
+@pytest.mark.parametrize("source_kind", ["doi", "bib"])
+def test_download_command_ingests_doi_or_bib_by_default(
+    tmp_path, monkeypatch, source_kind, download_only, should_ingest
+):
+    bib = tmp_path / "references.bib"
+    bib.write_text("@article{fixture, doi={10.1234/example}}\n", encoding="utf-8")
+    enriched = tmp_path / "enriched.md"
+    enriched.write_text("## Fixture paper\n", encoding="utf-8")
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    calls = []
+    monkeypatch.setattr(
+        paper_main,
+        "_prepare_download_markdown",
+        lambda *args, **kwargs: str(enriched),
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: {
+            "status": "complete", "downloaded": 1, "unavailable": 0,
+            "errors": 0, "manifest": str(tmp_path / "download_manifest.json"),
+        },
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "parse_md_entries",
+        lambda path: [{"doi": "10.1234/example", "title": "Fixture paper"}],
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "downloaded_pdf_paths",
+        lambda entries, manifests: [pdf.resolve()],
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+    source = str(bib) if source_kind == "bib" else "10.1234/example"
+    argv = [str(MAIN_PATH), "download", source, "--output-dir", str(tmp_path)]
+    if download_only:
+        argv.append("--download-only")
+    monkeypatch.setattr(sys, "argv", argv)
+
+    paper_main.main()
+
+    assert bool(calls) is should_ingest
+
+
+def test_download_command_propagates_research_wiki_failure(tmp_path, monkeypatch):
+    enriched = tmp_path / "enriched.md"
+    enriched.write_text("## Fixture paper\n", encoding="utf-8")
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    monkeypatch.setattr(
+        paper_main, "_prepare_download_markdown", lambda *args, **kwargs: str(enriched)
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: {
+            "status": "complete", "downloaded": 1, "unavailable": 0,
+            "errors": 0, "manifest": str(tmp_path / "download_manifest.json"),
+        },
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "parse_md_entries",
+        lambda path: [{"doi": "10.1234/example", "title": "Fixture paper"}],
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge, "downloaded_pdf_paths", lambda *args: [pdf.resolve()]
+    )
+    monkeypatch.setattr(paper_main.wiki_bridge, "ingest_pdfs", lambda *a, **k: 7)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(MAIN_PATH), "download", "10.1234/example", "--output-dir", str(tmp_path)],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 7
+
+
+@pytest.mark.parametrize(("download_only", "should_ingest"), [(False, True), (True, False)])
+def test_standalone_downloader_cli_ingests_by_default(
+    tmp_path, monkeypatch, download_only, should_ingest
+):
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+    calls = []
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: {
+            "status": "complete", "downloaded": 1, "unavailable": 0,
+            "errors": 0, "manifest": str(tmp_path / "download_manifest.json"),
+        },
+    )
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "parse_md_entries",
+        lambda path: [{"doi": "10.1234/example", "title": "Fixture paper"}],
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "wiki_bridge",
+        types.SimpleNamespace(
+            downloaded_pdf_paths=lambda entries, manifests: [pdf.resolve()],
+            ingest_pdfs=lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+        ),
+    )
+    argv = ["fixture.md", "--output", str(tmp_path)]
+    if download_only:
+        argv.append("--download-only")
+
+    paper_main.paper_parser._run_download_cli(argv)
+
+    assert bool(calls) is should_ingest
+
+
+@pytest.mark.parametrize(("download_only", "should_ingest"), [(False, True), (True, False)])
+def test_hybrid_query_ingests_by_default_with_download_only_opt_out(
+    tmp_path, monkeypatch, download_only, should_ingest
+):
+    calls = []
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+
+    class FakeDiscovery:
+        def __init__(self, max_workers):
+            pass
+
+        def run_discovery(self, keywords, **kwargs):
+            return _precision_result(pdf_link="https://example.org/paper.pdf")
+
+    monkeypatch.setattr(hybrid_discovery, "HybridDiscovery", FakeDiscovery)
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: {
+            "status": "complete",
+            "downloaded": 1,
+            "unavailable": 0,
+            "errors": 0,
+            "manifest": str(tmp_path / "download_manifest.json"),
+        },
+    )
+    monkeypatch.setattr(paper_main, "_consolidate_pdfs", lambda *args: None)
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "downloaded_pdf_paths",
+        lambda entries, manifests: [pdf.resolve()],
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0,
+    )
+    argv = [
+        str(MAIN_PATH), "scrape-hybrid", "topic", "--output-dir", str(tmp_path),
+        "--yes", "--no-paper-search-mcp",
+    ]
+    if download_only:
+        argv.append("--download-only")
+    monkeypatch.setattr(sys, "argv", argv)
+
+    paper_main.main()
+
+    assert bool(calls) is should_ingest
+
+
+def test_hybrid_query_propagates_research_wiki_failure(tmp_path, monkeypatch):
+    pdf = tmp_path / "fixture.pdf"
+    pdf.write_bytes(b"%PDF fixture")
+
+    class FakeDiscovery:
+        def __init__(self, max_workers):
+            pass
+
+        def run_discovery(self, keywords, **kwargs):
+            return _precision_result(pdf_link="https://example.org/paper.pdf")
+
+    monkeypatch.setattr(hybrid_discovery, "HybridDiscovery", FakeDiscovery)
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: {
+            "status": "complete", "downloaded": 1, "unavailable": 0,
+            "errors": 0, "manifest": str(tmp_path / "download_manifest.json"),
+        },
+    )
+    monkeypatch.setattr(paper_main, "_consolidate_pdfs", lambda *args: None)
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "downloaded_pdf_paths",
+        lambda entries, manifests: [pdf.resolve()],
+    )
+    monkeypatch.setattr(paper_main.wiki_bridge, "ingest_pdfs", lambda *a, **k: 7)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(MAIN_PATH), "scrape-hybrid", "topic", "--output-dir", str(tmp_path),
+         "--yes", "--no-paper-search-mcp"],
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 7
+
+
 def test_hybrid_rank_only_skips_synthesis_and_direct_pdf_download(
     tmp_path, monkeypatch
 ):
@@ -271,7 +653,7 @@ def test_scrape_inciteful_is_review_only_even_with_forged_auto_label(
     import inciteful_discovery
 
     seed_file = tmp_path / "seeds.bib"
-    seed_file.write_text("@article{x, title={Seed}}\n", encoding="utf-8")
+    seed_file.write_text("@article{x, title={Seed}, doi={10.1000/seed}}\n", encoding="utf-8")
     writes = {}
 
     class FakeDiscovery:
@@ -292,9 +674,8 @@ def test_scrape_inciteful_is_review_only_even_with_forged_auto_label(
     monkeypatch.setattr(
         sys.modules["inciteful_discovery"], "IncitefulDiscovery", FakeDiscovery
     )
-    monkeypatch.setitem(
-        sys.modules, "bibtexparser", types.SimpleNamespace(load=lambda handle: fake_bib)
-    )
+    import enricher
+    monkeypatch.setattr(enricher, "bibtexparser", types.SimpleNamespace(load=lambda handle: fake_bib))
     monkeypatch.setattr(
         paper_main.paper_parser,
         "write_papers_to_markdown",
@@ -322,6 +703,121 @@ def test_scrape_inciteful_is_review_only_even_with_forged_auto_label(
         "Forged Inciteful result"
     ]
     assert writes["inciteful_final_to_download.md"] == []
+
+
+def test_prepare_download_markdown_accepts_doi_list_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", str(tmp_path))
+    doi_file = tmp_path / "dois.txt"
+    doi_file.write_text(
+        "# comment\nhttps://doi.org/10.1000/first\n10.1000/second\n10.1000/first\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def fake_enrichment(source, output, **kwargs):
+        calls.append((source, Path(source).read_text(encoding="utf-8")))
+        Path(output).write_text("## Enriched\n", encoding="utf-8")
+        return output
+
+    monkeypatch.setattr(paper_main.enricher, "run_enrichment", fake_enrichment)
+    enriched = paper_main._prepare_download_markdown(str(doi_file), "u@example.org", 2)
+
+    assert Path(enriched).is_file()
+    assert len(calls) == 1
+    assert "10.1000/first" in calls[0][1]
+    assert "10.1000/second" in calls[0][1]
+    assert calls[0][1].count("10.1000/first") == 2  # heading + **DOI** line once
+
+
+def test_hybrid_ingest_existing_matches_local_and_reports_missing(tmp_path, monkeypatch):
+    shared_dir = tmp_path / "shared"
+    shared_dir.mkdir()
+    found_pdf = shared_dir / "found.pdf"
+    found_pdf.write_bytes(b"%PDF found")
+    (shared_dir / "download_manifest.json").write_text(
+        '{"version": 2, "papers": {"doi:10.1000/found": {"status": "downloaded", "path": "'
+        + str(found_pdf).replace("\\", "\\\\")
+        + '"}}}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(shared_dir))
+
+    scope = ResearchScopeContract(
+        research_question="Which topic paper is relevant?",
+        mandatory_facets=(ScopeFacet("topic", ("topic",)),),
+        source="test",
+    )
+    found_paper = {
+        "title": "Topic found",
+        "doi": "10.1000/found",
+        "title_relevance_score": 95,
+        "ranking_status": "ok",
+        "ranking_model_version": paper_main.config.FILTERING_MODEL,
+        "matched_query_ids": ["q01"],
+        "matched_queries": ["topic"],
+        "provider_ranks": [{"provider": "fixture", "query_id": "q01", "rank": 1}],
+    }
+    missing_paper = {
+        "title": "Topic missing full text",
+        "doi": "10.1000/missing",
+        "title_relevance_score": 92,
+        "ranking_status": "ok",
+        "ranking_model_version": paper_main.config.FILTERING_MODEL,
+        "matched_query_ids": ["q01"],
+        "matched_queries": ["topic"],
+        "provider_ranks": [{"provider": "fixture", "query_id": "q01", "rank": 2}],
+    }
+    decided = apply_final_decisions([found_paper, missing_paper], scope, auto_download_threshold=80)
+    metadata = {
+        "initial_keywords": "topic",
+        "user_answers": "",
+        "effective_download_threshold": 80,
+        "precision_contract_versions": {"decision": "test"},
+        "research_scope": scope.to_dict(),
+    }
+
+    class FakeDiscovery:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def run_discovery(self, *args, **kwargs):
+            return decided, metadata
+
+    ingest_calls = []
+    monkeypatch.setattr(hybrid_discovery, "HybridDiscovery", FakeDiscovery)
+    monkeypatch.setattr(
+        paper_main.paper_parser,
+        "run_download",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("--ingest-existing must not invoke downloader")
+        ),
+    )
+    monkeypatch.setattr(
+        paper_main.wiki_bridge,
+        "ingest_pdfs",
+        lambda paths, **kwargs: ingest_calls.append(list(paths)) or 0,
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            str(MAIN_PATH),
+            "scrape-hybrid",
+            "topic",
+            "--output-dir",
+            str(tmp_path / "out"),
+            "--ingest-existing",
+            "--yes",
+            "--no-paper-search-mcp",
+        ],
+    )
+
+    paper_main.main()
+
+    assert ingest_calls == [[found_pdf.resolve()]]
+    missing_report = tmp_path / "out" / "missing_full_text.md"
+    assert missing_report.is_file()
+    assert "Topic missing full text" in missing_report.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

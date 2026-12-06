@@ -23,7 +23,14 @@ from urllib.parse import urlparse
 
 # Auto-resolve paper_search_mcp location if available
 _ADAPTER_FILE = Path(__file__).resolve()
-_WORKSPACE_ROOT = _ADAPTER_FILE.parents[2]
+_PKG_ROOT = _ADAPTER_FILE.parents[1]
+if (_PKG_ROOT / "research-wiki").is_dir() or (
+    not (_PKG_ROOT.parent / "research-wiki").is_dir()
+    and _PKG_ROOT.name not in {"paper_agent", "paper-downloader"}
+):
+    _WORKSPACE_ROOT = _PKG_ROOT
+else:
+    _WORKSPACE_ROOT = _ADAPTER_FILE.parents[2]
 _MCP_REPO_DIR = _WORKSPACE_ROOT / "paper_search_mcp"
 if _MCP_REPO_DIR.is_dir() and str(_MCP_REPO_DIR) not in sys.path:
     sys.path.insert(0, str(_MCP_REPO_DIR))

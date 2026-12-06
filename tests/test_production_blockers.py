@@ -354,12 +354,19 @@ def _prepare_download_remaining(tmp_path, monkeypatch, behavior):
         SHARED_PDF_DIR=str(tmp_path / "pdfs"),
         FILTERING_MODEL="fixture-model",
     )
+    fake_wiki_bridge = types.SimpleNamespace(
+        downloaded_pdf_paths=lambda entries, manifests: [],
+        ingest_pdfs=lambda *args, **kwargs: 0,
+    )
+    module._fake_wiki_bridge = fake_wiki_bridge
     monkeypatch.setitem(sys.modules, "parser", fake_parser)
     monkeypatch.setitem(sys.modules, "config", fake_config)
     monkeypatch.setitem(sys.modules, "hybrid_precision", fake_precision)
+    monkeypatch.setitem(sys.modules, "wiki_bridge", fake_wiki_bridge)
     for flag in module._FREE_ONLY_FLAGS:
         monkeypatch.setenv(flag, "fixture")
     monkeypatch.setenv("PAPER_AGENT_UNAVAILABLE_RETRY_DAYS", "30")
+    monkeypatch.delenv("DOWNLOAD_ONLY", raising=False)
     monkeypatch.delenv("FINAL_THRESHOLD", raising=False)
     monkeypatch.delenv("RETRY_UNAVAILABLE", raising=False)
     return module, messages
@@ -423,6 +430,53 @@ def test_download_remaining_main_captures_interrupted_report(
     assert "SUMMARY" in output
 
 
+def test_download_remaining_ingests_by_default_and_allows_download_only(
+    tmp_path, monkeypatch
+):
+    result = {
+        "status": "complete", "downloaded": 1, "unavailable": 0, "errors": 0,
+        "manifest": str(tmp_path / "manifest.json"),
+    }
+    module, messages = _prepare_download_remaining(tmp_path, monkeypatch, result)
+    calls = []
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = (
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0
+    )
+
+    assert module.main() == 0
+    assert len(calls) == 1
+    assert any("Ingesting 1 downloaded PDF" in message for message in messages)
+
+    calls.clear()
+    module, messages = _prepare_download_remaining(
+        tmp_path / "download-only", monkeypatch, result
+    )
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = (
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0
+    )
+    monkeypatch.setenv("DOWNLOAD_ONLY", "1")
+
+    assert module.main() == 0
+    assert calls == []
+    assert any("Download-only selected" in message for message in messages)
+
+    module, messages = _prepare_download_remaining(
+        tmp_path / "ingest-failure", monkeypatch, result
+    )
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = lambda *args, **kwargs: 7
+    assert module.main() == 1
+    assert any("Research Wiki ingestion failed" in message for message in messages)
+
+
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
@@ -482,6 +536,13 @@ def run_download(*args, **kwargs):
         "    return ([{'title': 'Fixture paper'}], None, 80)\n",
         encoding="utf-8",
     )
+    (src / "wiki_bridge.py").write_text(
+        "def downloaded_pdf_paths(entries, manifests):\n"
+        "    return []\n"
+        "def ingest_pdfs(*args, **kwargs):\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
     ranked = (
         tmp_path
         / "pipeline_output"
@@ -509,6 +570,7 @@ def run_download(*args, **kwargs):
 
 
 def _prepare_vpc_module(tmp_path, monkeypatch, run_download):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     module = _load_script_module(ROOT / "run_vpc.py", f"run_vpc_test_{id(run_download)}")
     runner = tmp_path / "run_vpc_searches.sh"
     runner.write_text('  "01_fixture|Curated fixture prompt"\n', encoding="utf-8")
@@ -534,8 +596,15 @@ def _prepare_vpc_module(tmp_path, monkeypatch, run_download):
             "## Generated\n", encoding="utf-8"
         ),
     )
+    fake_wiki_bridge = types.SimpleNamespace(
+        downloaded_pdf_paths=lambda entries, manifests: [],
+        ingest_pdfs=lambda *args, **kwargs: 0,
+    )
+    module._fake_wiki_bridge = fake_wiki_bridge
     monkeypatch.setattr(
-        module, "_load_runtime_modules", lambda: (fake_hybrid, fake_parser)
+        module,
+        "_load_runtime_modules",
+        lambda: (fake_hybrid, fake_parser, fake_wiki_bridge),
     )
     ranked = module.OUT_ROOT / "01_fixture" / "hybrid_final_to_download.md"
     ranked.parent.mkdir(parents=True)
@@ -548,6 +617,7 @@ def _prepare_vpc_module(tmp_path, monkeypatch, run_download):
     monkeypatch.setenv("ONLY", "")
     monkeypatch.setenv("START_AT", "")
     monkeypatch.setenv("SKIP_DOWNLOAD", "0")
+    monkeypatch.delenv("DOWNLOAD_ONLY", raising=False)
     monkeypatch.delenv("RETRY_UNAVAILABLE", raising=False)
     return module
 
@@ -594,6 +664,57 @@ def test_run_vpc_main_download_result_exit_contract(
     )
     assert module.main() == expected
     assert "VPC SUMMARY" in capsys.readouterr().out
+
+
+def test_run_vpc_ingests_by_default_and_allows_download_only(
+    tmp_path, monkeypatch, capsys
+):
+    result = {
+        "status": "complete", "downloaded": 1, "unavailable": 0, "errors": 0,
+        "manifest": str(tmp_path / "manifest.json"),
+    }
+    module = _prepare_vpc_module(
+        tmp_path, monkeypatch, lambda *args, **kwargs: result
+    )
+    calls = []
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = (
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0
+    )
+
+    assert module.main() == 0
+    assert len(calls) == 1
+    assert "Ingesting 1 downloaded PDF" in capsys.readouterr().out
+
+    calls.clear()
+    module = _prepare_vpc_module(
+        tmp_path / "download-only", monkeypatch, lambda *args, **kwargs: result
+    )
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = (
+        lambda *args, **kwargs: calls.append((args, kwargs)) or 0
+    )
+    monkeypatch.setenv("DOWNLOAD_ONLY", "1")
+
+    assert module.main() == 0
+    assert calls == []
+    assert "Download-only selected" in capsys.readouterr().out
+
+    module = _prepare_vpc_module(
+        tmp_path / "ingest-failure", monkeypatch, lambda *args, **kwargs: result
+    )
+    module._fake_wiki_bridge.downloaded_pdf_paths = (
+        lambda entries, manifests: [tmp_path / "fixture.pdf"]
+    )
+    module._fake_wiki_bridge.ingest_pdfs = lambda *args, **kwargs: 7
+    assert module.main() == 1
+    output = capsys.readouterr().out
+    assert "Research Wiki ingestion failed" in output
+    assert "VPC SUMMARY" in output
 
 
 def test_run_vpc_download_exception_returns_one(tmp_path, monkeypatch, capsys):
@@ -680,8 +801,14 @@ def test_run_vpc_discovery_failures_are_nonzero_and_summarized(
         run_download=lambda *args, **kwargs: None,
         write_papers_to_markdown=lambda papers, path: None,
     )
+    fake_wiki_bridge = types.SimpleNamespace(
+        downloaded_pdf_paths=lambda entries, manifests: [],
+        ingest_pdfs=lambda *args, **kwargs: 0,
+    )
     monkeypatch.setattr(
-        module, "_load_runtime_modules", lambda: (fake_hybrid, fake_parser)
+        module,
+        "_load_runtime_modules",
+        lambda: (fake_hybrid, fake_parser, fake_wiki_bridge),
     )
 
     assert module.main() == expected
@@ -708,6 +835,14 @@ def test_production_docs_and_defaults_match_guarded_policy():
     assert "run_crispr_then_vpc.sh" in manual
     assert "run_crispr_wheat_searches.sh" in manual
     assert "run_vpc_searches.sh" in manual
+    assert "DOWNLOAD_ONLY=1" in manual
+    for runner in (
+        ROOT / "scripts" / "run_crispr_wheat_searches.sh",
+        ROOT / "scripts" / "run_vpc_searches.sh",
+    ):
+        runner_text = runner.read_text(encoding="utf-8")
+        assert "DOWNLOAD_ONLY_ARGS+=(--download-only)" in runner_text
+        assert '"${DOWNLOAD_ONLY_ARGS[@]}"' in runner_text
     assert "max_workers=10" not in manual
     assert "--workers 10" not in manual
     for flag in (

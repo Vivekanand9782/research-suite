@@ -400,6 +400,59 @@ def test_general_numeric_supplement_issue_is_not_attachment():
     )
 
 
+def _make_text_pdf(body_text):
+    pytest.importorskip("fitz")
+    import fitz
+
+    doc = fitz.open()
+    words = body_text.split(" ")
+    lines, line = [], ""
+    for word in words:
+        if len(line) + len(word) + 1 > 90:
+            lines.append(line)
+            line = word
+        else:
+            line = f"{line} {word}".strip()
+    if line:
+        lines.append(line)
+    per_page = 40
+    for start in range(0, len(lines), per_page):
+        page = doc.new_page()
+        for index, text in enumerate(lines[start:start + per_page]):
+            page.insert_text((72, 72 + index * 16), text)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def test_letter_format_midtext_supp_citation_is_main_article():
+    # Nature Letters carry no section headings yet cite
+    # "(Supplementary Information)" mid-text: must not be rejected.
+    body = (
+        "LETTER doi:10.1038/nature12373\n"
+        "Nanometre-scale thermometry in a living cell\n"
+        "G. Kucsko et al.\n\n"
+        + "Body paragraph without section headings. " * 40
+        + "\nDetected by means of laser illumination (Supplementary Information). "
+        + "Further findings elaboration here. " * 20
+    )
+    pdf_bytes = _make_text_pdf(body)
+    assert not paper_parser._looks_like_supplementary_pdf(
+        pdf_bytes, "https://sci.bban.top/pdf/10.1038/nature12373.pdf"
+    )
+
+
+def test_true_supplementary_header_is_rejected():
+    body = (
+        "Supplementary Information for: Nanometre-scale thermometry\n"
+        "Supplemental Figure 1 shows the apparatus. " * 30
+    )
+    pdf_bytes = _make_text_pdf(body)
+    assert paper_parser._looks_like_supplementary_pdf(
+        pdf_bytes, "https://example.com/paper.pdf"
+    )
+
+
 def test_modern_playwright_full_browser_beats_newer_headless_shell(
     tmp_path, monkeypatch
 ):
