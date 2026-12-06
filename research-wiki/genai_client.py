@@ -147,7 +147,7 @@ def _reserve_request_slot() -> None:
 def _validate_model(model: str) -> str:
     candidate = model.strip()
     if candidate not in _SUPPORTED_MODELS and candidate not in (
-        llm_config.get_model(), llm_config.get_long_context_model(),
+        llm_config.get_model(), llm_config.get_long_context_model(), llm_config.get_filter_model(),
     ):
         supported = ", ".join(sorted(_SUPPORTED_MODELS))
         raise GeneralComputeError(
