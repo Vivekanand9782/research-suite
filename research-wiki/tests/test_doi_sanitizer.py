@@ -18,7 +18,7 @@ from rag_engine import RAGEngine, audit_and_sanitize_dois, verify_rag_grounding
 
 
 @pytest.fixture
-def isolated_paper_corpus(tmp_path):
+def isolated_paper_corpus(tmp_path, requires_passage_sqlite):
     """Build a complete two-paper catalog through the real raw indexer."""
     wiki = tmp_path / "wiki"
     raw = tmp_path / "raw" / "papers"

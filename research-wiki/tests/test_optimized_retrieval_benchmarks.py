@@ -47,6 +47,7 @@ def test_jaccard_similarity_accuracy():
     assert _jaccard_similarity({"x", "y"}, {"x", "y"}) == 1.0
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_document_markers_fast_set_operations():
     """Verify _document_markers fast set intersection logic."""
     search = FullTextSearch()
@@ -85,6 +86,7 @@ def test_vocabulary_index_alias_mapping():
     assert alias_map["primary dormancy"] == "seed-dormancy"
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_full_text_search_throttled_validation(tmp_path):
     """Verify load_index reuses loaded index within validation interval."""
     wiki = tmp_path / "wiki"

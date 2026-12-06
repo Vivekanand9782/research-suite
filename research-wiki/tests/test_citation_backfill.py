@@ -9,6 +9,9 @@ import pytest
 from rag_engine import CitationBackfillResult, RAGEngine
 
 
+pytestmark = pytest.mark.usefixtures("requires_passage_sqlite")
+
+
 def _setup_backfill_corpus(tmp_path: Path) -> tuple[RAGEngine, Path]:
     """Create isolated test workspace for citation backfill."""
     wiki = tmp_path / "wiki"
