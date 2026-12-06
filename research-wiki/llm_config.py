@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
@@ -235,7 +235,13 @@ def get_provider_for_base_url(base_url: str) -> str | None:
     return provider
 
 
-def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoint: bool = True) -> tuple[str, str]:
+class _ProviderRoute(NamedTuple):
+    provider: str
+    base_url: str
+    model_owner: str
+
+
+def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoint: bool = True) -> _ProviderRoute:
     configured = environ.get("LLM_PROVIDER", "").strip().lower()
     preset = PROVIDER_PRESETS.get(configured, PROVIDER_PRESETS["custom"])
     for env_name, owner in _BASE_URL_PROVIDERS.items():
@@ -245,17 +251,19 @@ def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoin
         if not base:
             continue
         try:
-            inferred = get_provider_for_base_url(base) or owner
+            host_provider = get_provider_for_base_url(base)
         except ValueError:
             if require_valid_endpoint:
                 raise
             break
-        if configured and inferred != configured:
-            return "custom", base
-        return inferred, base
+        provider = host_provider or owner
+        if configured and provider != configured:
+            return _ProviderRoute("custom", base, "custom")
+        model_owner = "aerolink" if not host_provider and env_name == "AEROLINK_BASE_URL" else provider
+        return _ProviderRoute(provider, base, model_owner)
     if configured:
-        return configured, preset["base_url"]
-    return DEFAULT_PROVIDER, PROVIDER_PRESETS[DEFAULT_PROVIDER]["base_url"]
+        return _ProviderRoute(configured, preset["base_url"], configured)
+    return _ProviderRoute(DEFAULT_PROVIDER, PROVIDER_PRESETS[DEFAULT_PROVIDER]["base_url"], DEFAULT_PROVIDER)
 
 
 def get_provider(
@@ -264,13 +272,13 @@ def get_provider(
     """Return the active provider for the selected endpoint."""
     return _resolve_provider_route(
         os.environ if environ is None else environ, require_valid_endpoint=require_valid_endpoint,
-    )[0]
+    ).provider
 
 
 def get_base_url(endpoint: str = "") -> str:
     """Return normalized base URL or full endpoint URL."""
-    _, base = _resolve_provider_route(os.environ, require_valid_endpoint=False)
-    return _normalize_base_url(base, endpoint)
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    return _normalize_base_url(route.base_url, endpoint)
 
 
 def _normalize_base_url(base: str, endpoint: str) -> str:
@@ -290,8 +298,8 @@ def _normalize_base_url(base: str, endpoint: str) -> str:
 
 def get_chat_completions_url() -> str:
     """Return the exact chat/completions endpoint URL."""
-    _, base = _resolve_provider_route(os.environ)
-    return _normalize_base_url(base, "chat/completions")
+    route = _resolve_provider_route(os.environ)
+    return _normalize_base_url(route.base_url, "chat/completions")
 
 
 _PROVIDER_MODEL_PREFIXES = {
@@ -309,12 +317,12 @@ def _get_provider_model_override(provider: str, setting: str) -> str | None:
 
 def get_model(default: str | None = None) -> str:
     """Resolve the neutral override, active provider override, or preset model."""
-    provider_name = get_provider()
-    provider_default = PROVIDER_PRESETS.get(provider_name, {}).get("default_model", FALLBACK_MODEL)
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    provider_default = PROVIDER_PRESETS.get(route.provider, {}).get("default_model", FALLBACK_MODEL)
 
     model = (
         os.environ.get("LLM_MODEL")
-        or _get_provider_model_override(provider_name, "MODEL")
+        or _get_provider_model_override(route.model_owner, "MODEL")
         or os.environ.get("RAG_MODEL")
         or os.environ.get("RESEARCH_AGENT_MODEL")
         or os.environ.get("AI_MODEL")
@@ -328,12 +336,12 @@ def get_model(default: str | None = None) -> str:
 
 def get_long_context_model(default: str | None = None) -> str:
     """Return model used when context length is exceeded."""
-    provider_name = get_provider()
-    provider_default = PROVIDER_PRESETS.get(provider_name, {}).get("default_long_context_model", get_model())
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    provider_default = PROVIDER_PRESETS.get(route.provider, {}).get("default_long_context_model", get_model())
 
     return (
         os.environ.get("LLM_LONG_CONTEXT_MODEL")
-        or _get_provider_model_override(provider_name, "LONG_CONTEXT_MODEL")
+        or _get_provider_model_override(route.model_owner, "LONG_CONTEXT_MODEL")
         or default
         or provider_default
         or get_model()
@@ -342,10 +350,11 @@ def get_long_context_model(default: str | None = None) -> str:
 
 def get_filter_model(default: str | None = None) -> str:
     """Return model used for fast filtering and ranking."""
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
     return (
         os.environ.get("LLM_FILTER_MODEL")
         or os.environ.get("PAPER_AGENT_FILTERING_MODEL")
-        or _get_provider_model_override(get_provider(), "FILTER_MODEL")
+        or _get_provider_model_override(route.model_owner, "FILTER_MODEL")
         or os.environ.get("FILTER_MODEL")
         or default
         or get_model()
@@ -354,9 +363,10 @@ def get_filter_model(default: str | None = None) -> str:
 
 def get_vision_model(default: str | None = None) -> str:
     """Return model used for multimodal / vision tasks."""
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
     return (
         os.environ.get("LLM_VISION_MODEL")
-        or _get_provider_model_override(get_provider(), "VISION_MODEL")
+        or _get_provider_model_override(route.model_owner, "VISION_MODEL")
         or os.environ.get("VISION_MODEL")
         or default
         or get_model()
@@ -372,8 +382,8 @@ def get_api_key_names(provider_name: str | None = None) -> list[str]:
 def get_api_keys() -> list[str]:
     """Return the active provider's API keys for round-robin rotation."""
     environ = os.environ.copy()
-    provider, _ = _resolve_provider_route(environ)
-    return _read_provider_keys(provider, environ)
+    route = _resolve_provider_route(environ)
+    return _read_provider_keys(route.provider, environ)
 
 
 def _read_provider_keys(provider: str, environ: Mapping[str, str]) -> list[str]:
@@ -390,8 +400,8 @@ def _read_provider_keys(provider: str, environ: Mapping[str, str]) -> list[str]:
 def get_request_credentials() -> tuple[str, list[str]]:
     """Resolve a completion URL and its keys from the same settings."""
     environ = os.environ.copy()
-    provider, base = _resolve_provider_route(environ)
-    return _normalize_base_url(base, "chat/completions"), _read_provider_keys(provider, environ)
+    route = _resolve_provider_route(environ)
+    return _normalize_base_url(route.base_url, "chat/completions"), _read_provider_keys(route.provider, environ)
 
 
 def get_primary_api_key() -> str:

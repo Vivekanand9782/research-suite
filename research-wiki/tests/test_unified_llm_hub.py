@@ -171,6 +171,29 @@ def test_models_only_use_active_provider_aliases(provider, default, own_var):
                     assert llm_config.get_model() == "neutral-model"
 
 
+@pytest.mark.parametrize("setting, resolver", [
+    ("MODEL", llm_config.get_model),
+    ("LONG_CONTEXT_MODEL", llm_config.get_long_context_model),
+    ("FILTER_MODEL", llm_config.get_filter_model),
+    ("VISION_MODEL", llm_config.get_vision_model),
+])
+def test_aerolink_model_overrides_follow_the_selected_url(setting, resolver):
+    env = {
+        "AEROLINK_BASE_URL": "https://gateway.invalid/v1",
+        f"AEROLINK_{setting}": "aero-model",
+        f"GENERAL_COMPUTE_{setting}": "foreign-model",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        assert llm_config.get_provider() == "custom"
+        assert resolver() == "aero-model"
+        with patch.dict(os.environ, {f"LLM_{setting}": "neutral-model"}):
+            assert resolver() == "neutral-model"
+        with patch.dict(os.environ, {"LLM_BASE_URL": env["AEROLINK_BASE_URL"]}):
+            assert resolver() != "aero-model"
+        with patch.dict(os.environ, {"AEROLINK_BASE_URL": "https://api.openai.com/v1"}):
+            assert resolver() == "gpt-4o"
+
+
 def test_arbitrary_new_model_works_dynamically():
     custom_model = "my-custom-org/finetuned-bio-model-v1"
     assert llm_config.is_supported_model(custom_model) is True
