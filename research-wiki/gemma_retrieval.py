@@ -223,11 +223,13 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
     listener = None
     bound = None
     previous_handler = None
+    shutdown = False
     try:
-        def terminate(_signum, _frame):
-            raise SystemExit(0)
+        def request_shutdown(_signum, _frame):
+            nonlocal shutdown
+            shutdown = True
 
-        previous_handler = signal.signal(signal.SIGTERM, terminate)
+        previous_handler = signal.signal(signal.SIGTERM, request_shutdown)
         lock_stat = os.fstat(lock_fd)
         if not stat.S_ISREG(lock_stat.st_mode) or lock_stat.st_uid != os.getuid() or lock_stat.st_mode & 0o077:
             raise PermissionError("Unsafe daemon lock file")
@@ -268,9 +270,10 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
         os.chmod(socket_path, 0o600)
         listener.listen(8)
 
+        if shutdown:
+            return
         with GemmaWorker(use_daemon=False) as worker:
             deadline = time.monotonic() + idle_seconds
-            shutdown = False
             while not shutdown and worker.process.poll() is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
@@ -298,7 +301,7 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                         pending += chunk
                         if len(pending) > _DAEMON_MAX_LINE:
                             break
-                        while b"\n" in pending:
+                        while not shutdown and b"\n" in pending:
                             line, pending = pending.split(b"\n", 1)
                             try:
                                 request = json.loads(line)
