@@ -20,8 +20,8 @@ For recruiters, reviewers, or interviewers wishing to evaluate the test suite an
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/Vivekanand9782/paper-downloader.git
-   cd paper-downloader/research-wiki
+   git clone https://github.com/Vivekanand9782/research-suite.git
+   cd research-suite/research-wiki
    ```
 
 2. **Set up virtual environment & dependencies**:

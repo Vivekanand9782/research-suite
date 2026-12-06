@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-460%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
-[![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
+[![CI](https://github.com/Vivekanand9782/research-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-suite/actions)
 
 Paper Agent is an autonomous academic literature discovery, ranking, and scientific synthesis platform. It combines multi-channel paper discovery (Semantic Scholar, Inciteful citation graphs, TinyFish, OpenAlex, Crossref, and curated `paper-search-mcp` connectors), AI-powered relevance scoring, AllenAI's **ASTA Science Agents** strategies, and **Feynman Research Skills** into a unified research CLI.
 
@@ -34,8 +34,8 @@ Research Wiki search requires Python's built-in `sqlite3` to use **SQLite 3.43.0
 See [the Research Wiki installation instructions](research-wiki/README.md#1-installation) to check or update your runtime.
 
 ```bash
-git clone https://github.com/Vivekanand9782/paper-downloader.git
-cd paper-downloader
+git clone https://github.com/Vivekanand9782/research-suite.git
+cd research-suite
 
 # Create and activate virtual environment
 python3 -m venv venv
@@ -277,7 +277,7 @@ python3 src/main.py generate-seeds final_list.md
 
 ## Configuration & Environment Variables (`.env`)
 
-Configuration is loaded from `/Users/vivekanandsirohi/Desktop/antigravity/.env`:
+In a standard checkout, configuration is loaded from `.env` at the repository root:
 
 ```env
 # General Compute API (gpt-oss-120b)
@@ -306,7 +306,8 @@ INCITEFUL_ENABLED=true
 DEFAULT_EMAIL=your.email@example.com
 UNPAYWALL_EMAIL=your.email@example.com
 DEFAULT_WORKERS=10
-SHARED_PDF_DIR=/Users/vivekanandsirohi/Desktop/antigravity/data
+# Optional; defaults to the data/ directory at the repository root.
+# SHARED_PDF_DIR=/path/to/shared/data
 PAPER_AGENT_UNAVAILABLE_RETRY_DAYS=30
 PAPER_AGENT_OPENALEX_CONTENT_ENABLED=true
 PAPER_AGENT_OPENALEX_CONTENT_DAILY_LIMIT=90

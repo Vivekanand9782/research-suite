@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-700%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
-[![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
+[![CI](https://github.com/Vivekanand9782/research-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-suite/actions)
 
 Research Wiki is the local RAG component in the Paper Agent repository. It ingests academic PDFs, generates structured 15-section Obsidian vaults with bidirectional `[[wikilinks]]`, provides SQLite FTS5/BM25 retrieval with Section-Aware MMR, and executes multi-hop citation graph reasoning.
 
@@ -62,8 +62,8 @@ python -c "import sqlite3; print(sqlite3.sqlite_version)"
 ```
 
 ```bash
-git clone https://github.com/Vivekanand9782/paper-downloader.git
-cd paper-downloader
+git clone https://github.com/Vivekanand9782/research-suite.git
+cd research-suite
 
 # Create and activate virtual environment
 python3 -m venv venv
@@ -438,7 +438,8 @@ This is the canonical workflow for normal ingestion and recovery runs. Run every
 ### Step 1 — Enter the project and load configuration
 
 ```bash
-cd /Users/vivekanandsirohi/Desktop/antigravity/research-wiki
+# From the repository root:
+cd research-wiki
 source ../.venv/bin/activate  # omit if the environment is already active
 ```
 
