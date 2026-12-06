@@ -65,8 +65,8 @@ rag-query = "query:main"
 lint-wiki = "lint_wiki:main"
 
 [project.urls]
-"Repository" = "https://github.com/Vivekanand9782/paper-downloader"
-"Bug Tracker" = "https://github.com/Vivekanand9782/paper-downloader/issues"
+"Repository" = "https://github.com/Vivekanand9782/research-suite"
+"Bug Tracker" = "https://github.com/Vivekanand9782/research-suite/issues"
 
 [tool.setuptools]
 include-package-data = false
