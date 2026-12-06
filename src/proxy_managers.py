@@ -229,8 +229,9 @@ def _fetch_landing_html_with_firecrawl(url: str, timeout: int = 60) -> tuple[str
             if not data.get("success"):
                 break
             d = data.get("data") or {}
+            meta = d.get("metadata") or {}
             raw_html = d.get("rawHtml") or d.get("html") or ""
-            final_url = (d.get("metadata") or {}).get("sourceURL") or url
+            final_url = meta.get("url") or meta.get("sourceURL") or url
             if raw_html:
                 return raw_html, final_url
             break
