@@ -206,7 +206,10 @@ class SemanticScholarKeyManager:
                     if reachability is not None:
                         reachability.responded = True
                     if response.status_code == 200:
-                        return response.json()
+                        data = response.json()
+                        if reachability is not None and isinstance(data, dict):
+                            reachability.search_succeeded = True
+                        return data
                     elif response.status_code == 404:
                         return None
                     elif response.status_code in [429, 403]:
@@ -234,7 +237,10 @@ class SemanticScholarKeyManager:
                     with urllib.request.urlopen(req, context=ctx, timeout=20) as response:
                         if reachability is not None:
                             reachability.responded = True
-                        return json.loads(response.read().decode())
+                        data = json.loads(response.read().decode())
+                        if reachability is not None and isinstance(data, dict):
+                            reachability.search_succeeded = True
+                        return data
 
             except urllib.error.HTTPError as e:
                 if reachability is not None:
@@ -429,7 +435,7 @@ def search_papers(query: str, max_results: int = 20, *, require_connection=False
     # 3. Merge: S2 papers first (better metadata), then unique TF papers
     if not s2_papers and not tf_papers:
         if reachability is not None:
-            reachability.raise_if_unreachable()
+            reachability.require_success()
         return []
     if not tf_papers:
         return s2_papers

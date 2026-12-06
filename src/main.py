@@ -21,7 +21,7 @@ os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "False"
 # Add current directory to path so we can import modules
 sys.path.append(os.path.dirname(__file__))
 
-from network_failures import NetworkUnavailable
+from network_failures import DiscoveryError, NetworkUnavailable
 
 if __package__:
     from . import enricher
@@ -1088,7 +1088,7 @@ def main():
         mode_val = None if args.mode == "auto" else args.mode
         try:
             result = asta_adapter.run_asta_workflow(args.query, mode=mode_val)
-        except (NetworkUnavailable, GeneralComputeError) as exc:
+        except (DiscoveryError, GeneralComputeError) as exc:
             raise SystemExit(f"asta: {exc}") from None
         print("\n" + "=" * 80)
         print(" ASTA SCIENCE AGENTS RESULT")
@@ -1106,7 +1106,7 @@ def main():
 
         try:
             result = feynman_adapter.run_feynman_workflow(args.query)
-        except (NetworkUnavailable, GeneralComputeError) as exc:
+        except (DiscoveryError, GeneralComputeError) as exc:
             raise SystemExit(f"feynman: {exc}") from None
         print("\n" + "=" * 80)
         print(" FEYNMAN RESEARCH ANALYSIS")
