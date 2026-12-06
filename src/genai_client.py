@@ -484,9 +484,13 @@ class RotatingOpenAIClient:
 
     def __init__(self, api_keys: Optional[list[str]] = None):
         self.endpoint_url = None
+        self._endpoint_error = None
         if api_keys is None:
             if llm_config is not None:
-                self.endpoint_url, api_keys = llm_config.get_request_credentials()
+                try:
+                    self.endpoint_url, api_keys = llm_config.get_request_credentials()
+                except ValueError as exc:
+                    self._endpoint_error = str(exc)
             self.api_keys = list(dict.fromkeys(api_keys or []))
         else:
             self.api_keys = list(api_keys)
@@ -563,6 +567,8 @@ class RotatingOpenAIClient:
     def acquire_key(self) -> tuple[int, str]:
         """Reserve the next healthy key without ever exposing it in logs."""
         with self._lock:
+            if self._endpoint_error:
+                raise GeneralComputeError(self._endpoint_error, category="configuration")
             if not self.api_keys:
                 raise GeneralComputeError(
                     "No API key configured for the active LLM provider.",
