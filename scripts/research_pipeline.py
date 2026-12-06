@@ -1,6 +1,8 @@
 """Run paper discovery and ingestion, then query the Research Wiki."""
 
 import argparse
+import hashlib
+import re
 import subprocess
 import sys
 
@@ -15,9 +17,15 @@ def main(argv: list[str] | None = None) -> int:
     if not topic:
         parser.error("topic must not be blank")
     question = (args.question or "").strip() or topic
+    slug = re.sub(r"[^a-z0-9]+", "-", topic.lower()).strip("-")[:48].rstrip("-") or "topic"
+    fingerprint = hashlib.sha256(topic.encode("utf-8")).hexdigest()[:12]
+    output_dir = f"pipeline_output/hybrid_discovery/{slug}-{fingerprint}"
 
     for stage, command in (
-        ("Paper discovery and ingestion", ["paper-agent", "scrape-hybrid", "--yes", "--", topic]),
+        (
+            "Paper discovery and ingestion",
+            ["paper-agent", "scrape-hybrid", "--yes", "--output-dir", output_dir, "--", topic],
+        ),
         ("Research Wiki query", ["rag-query", "--", question]),
     ):
         try:
