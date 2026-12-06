@@ -2,14 +2,14 @@ import os
 import re
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 
 
 def build_driver_env(wiki_root: Path) -> dict[str, str]:
     exported_env = os.environ.copy()
     load_dotenv(wiki_root / ".env", override=False)
     load_dotenv(wiki_root.parent / ".env", override=False)
-    load_dotenv(override=False)
+    load_dotenv(find_dotenv(usecwd=True), override=False)
 
     env = os.environ.copy()
     for source in (exported_env, env):
