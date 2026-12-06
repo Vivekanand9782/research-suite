@@ -22,6 +22,8 @@ import os
 import re
 import shutil
 import subprocess
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -132,14 +134,18 @@ def call_biblio_tool(
             raise RuntimeError("biblio server closed stdout")
         return json.loads(line)
 
+    deadline = time.monotonic() + limit
     proc = subprocess.Popen(
         [node, str(biblio_server_path())],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
         text=True,
         bufsize=1,
     )
+    watchdog = threading.Timer(max(0, deadline - time.monotonic()), proc.kill)
+    watchdog.start()
+    rpc_error = None
     try:
         _send(proc, {
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -157,19 +163,31 @@ def call_biblio_tool(
         })
         response = _recv(proc)
     except Exception as exc:
-        proc.kill()
-        return {"ok": False, "error": f"biblio RPC failed: {exc}"}
+        rpc_error = exc
     finally:
+        remaining = deadline - time.monotonic()
+        watchdog.cancel()
+        watchdog.join()
+        if rpc_error is not None or remaining <= 0:
+            proc.kill()
         try:
             if proc.stdin:
                 proc.stdin.close()
         except BrokenPipeError:
             pass
         try:
-            proc.wait(timeout=5)
-        except Exception:
+            proc.wait(timeout=max(0, min(5, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
             proc.kill()
+            proc.wait()
+        finally:
+            assert proc.stdout is not None
+            proc.stdout.close()
 
+    if remaining <= 0:
+        return {"ok": False, "error": f"biblio RPC failed: timed out after {limit} seconds"}
+    if rpc_error is not None:
+        return {"ok": False, "error": f"biblio RPC failed: {rpc_error}"}
     if "error" in response:
         return {"ok": False, "error": str(response["error"])[:300]}
     result = response.get("result", {}) or {}
