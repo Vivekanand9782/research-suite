@@ -220,18 +220,22 @@ def get_provider_for_base_url(base_url: str) -> str | None:
     """Validate an endpoint and detect its provider by exact hostname."""
     if "\\" in base_url or any(char.isspace() for char in base_url):
         raise ValueError("Invalid LLM base URL")
-    parsed = urlsplit(base_url)
+    try:
+        parsed = urlsplit(base_url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid LLM base URL") from None
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
         raise ValueError("Invalid LLM base URL")
     provider = _PROVIDER_HOSTS.get(parsed.hostname)
     if parsed.scheme == "http" and provider not in {None, "ollama"}:
         raise ValueError("Cloud LLM provider endpoints require HTTPS")
-    if provider == "ollama" and parsed.port != 11434:
+    if provider == "ollama" and port != 11434:
         return None
     return provider
 
 
-def _resolve_provider_route(environ: Mapping[str, str]) -> tuple[str, str]:
+def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoint: bool = True) -> tuple[str, str]:
     configured = environ.get("LLM_PROVIDER", "").strip().lower()
     preset = PROVIDER_PRESETS.get(configured, PROVIDER_PRESETS["custom"])
     for env_name, owner in _BASE_URL_PROVIDERS.items():
@@ -240,7 +244,12 @@ def _resolve_provider_route(environ: Mapping[str, str]) -> tuple[str, str]:
         base = environ.get(env_name, "").strip()
         if not base:
             continue
-        inferred = get_provider_for_base_url(base) or owner
+        try:
+            inferred = get_provider_for_base_url(base) or owner
+        except ValueError:
+            if require_valid_endpoint:
+                raise
+            break
         if configured and inferred != configured:
             return "custom", base
         return inferred, base
@@ -251,12 +260,14 @@ def _resolve_provider_route(environ: Mapping[str, str]) -> tuple[str, str]:
 
 def get_provider(environ: Mapping[str, str] | None = None) -> str:
     """Return the active provider for the selected endpoint."""
-    return _resolve_provider_route(os.environ if environ is None else environ)[0]
+    return _resolve_provider_route(
+        os.environ if environ is None else environ, require_valid_endpoint=False,
+    )[0]
 
 
 def get_base_url(endpoint: str = "") -> str:
     """Return normalized base URL or full endpoint URL."""
-    _, base = _resolve_provider_route(os.environ)
+    _, base = _resolve_provider_route(os.environ, require_valid_endpoint=False)
     return _normalize_base_url(base, endpoint)
 
 
@@ -277,7 +288,8 @@ def _normalize_base_url(base: str, endpoint: str) -> str:
 
 def get_chat_completions_url() -> str:
     """Return the exact chat/completions endpoint URL."""
-    return get_base_url("chat/completions")
+    _, base = _resolve_provider_route(os.environ)
+    return _normalize_base_url(base, "chat/completions")
 
 
 _PROVIDER_MODEL_PREFIXES = {

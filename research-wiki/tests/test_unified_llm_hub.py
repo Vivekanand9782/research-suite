@@ -11,6 +11,7 @@ Verifies:
 from __future__ import annotations
 
 import os
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -225,6 +226,34 @@ def test_set_llm_base_url_alone_preserves_known_provider_keys(root):
     )
     assert "LLM_PROVIDER = openai" in result.stdout
     assert "[NO KEYS FOUND IN ENV]" not in result.stdout
+
+
+@pytest.mark.parametrize("root", sorted({WORKSPACE_ROOT, REPO_ROOT}))
+@pytest.mark.parametrize("provider_args", [[], ["--provider", "openai"]])
+def test_set_llm_validates_base_url_before_saving(root, provider_args, monkeypatch, capsys):
+    script = str(root / "scripts" / "set_llm.py")
+    monkeypatch.setattr(sys, "argv", [script, "--base-url", "not-a-url", *provider_args])
+    monkeypatch.setattr(llm_config, "update_env_file", lambda updates: pytest.fail("wrote invalid endpoint"))
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_path(script, run_name="__main__")
+    assert exc.value.code == 2
+    assert "Invalid LLM base URL" in capsys.readouterr().err
+
+
+def test_invalid_base_url_does_not_break_wiki_imports_or_allow_requests():
+    result = subprocess.run(
+        [
+            sys.executable, "-c",
+            "import config, genai_client as g; print('config imported'); g.openai_rotating_client.acquire_key()",
+        ],
+        cwd=REPO_ROOT,
+        env={**os.environ, "LLM_BASE_URL": "not-a-url"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "config imported"
+    assert result.returncode != 0
+    assert "GeneralComputeError: Invalid LLM base URL" in result.stderr
 
 
 def test_summarizer_ignores_legacy_hcnsec_keys_for_other_providers(tmp_path, monkeypatch):

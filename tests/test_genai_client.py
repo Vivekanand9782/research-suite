@@ -1,6 +1,9 @@
 import json
 import os
+import subprocess
+import sys
 import threading
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -52,6 +55,17 @@ def test_environment_keys_are_bound_to_the_provider_endpoint(monkeypatch):
     url, kwargs = session.calls[0]
     assert url == "https://api.deepseek.com/v1/chat/completions"
     assert kwargs["headers"]["Authorization"] == "Bearer deepseek-fixture"
+
+
+def test_paper_agent_help_works_with_invalid_llm_base_url():
+    result = subprocess.run(
+        [sys.executable, str(Path(genai_client.__file__).with_name("main.py")), "--help"],
+        env={**os.environ, "LLM_BASE_URL": "not-a-url"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "usage:" in result.stdout
 
 
 def _configure(monkeypatch, session, *, retries="4"):
