@@ -751,6 +751,7 @@ def main():
     if args.command == "enrich":
         source_path = Path(args.file).expanduser()
         enrich_source = args.file
+        output = args.output
         if source_path.is_file() and source_path.suffix.lower() in {".txt", ".csv", ".tsv", ".list"}:
             dois = wiki_bridge.parse_doi_list(source_path.read_text(encoding="utf-8"))
             if not dois:
@@ -758,8 +759,9 @@ def main():
             digest = hashlib.sha256("\n".join(dois).encode("utf-8")).hexdigest()[:16]
             staging_dir = Path(config.PAPER_AGENT_ROOT) / "pipeline_output" / "direct_downloads" / digest
             enrich_source = wiki_bridge.write_doi_list_markdown(dois, staging_dir / "doi_input.md")
+            output = output or f"{source_path.stem}_enriched.md"
         enricher.run_enrichment(
-            enrich_source, args.output, args.email, max_workers=args.workers,
+            enrich_source, output, args.email, max_workers=args.workers,
             overwrite=args.overwrite, skip_abstract=args.skip_abstract,
         )
 
