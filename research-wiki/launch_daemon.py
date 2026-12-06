@@ -11,9 +11,8 @@ and logs to driver.daemon.log.
 import os
 import sys
 import time
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+HERE = "/Users/vivekanandsirohi/Desktop/antigravity/research-wiki"
 
 env = os.environ.copy()
 if "HCNSEC_KEYS" not in env:
