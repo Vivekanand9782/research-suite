@@ -196,3 +196,82 @@ def test_parser_biblio_fetchers_reject_empty_input():
     assert ok is False
     ok, _reason = paper_parser.fetch_pdf_via_biblio_title("N/A", "/tmp/x.pdf")
     assert ok is False
+
+
+BIBLIO_CLI_COMMANDS = [
+    ["biblio-search", "crispr wheat"],
+    ["biblio-search", "dune", "--kind", "books"],
+    ["biblio-get", "10.1038/nature12373"],
+    ["biblio-get", "d41d8cd98f00b204e9800998ecf8427e", "--book"],
+]
+
+
+def _fail_if_called(*_args, **_kwargs):
+    raise AssertionError("biblio work attempted while the channel is unavailable")
+
+
+@pytest.mark.parametrize("argv", BIBLIO_CLI_COMMANDS)
+def test_biblio_cli_exits_nonzero_when_channel_unavailable(argv, monkeypatch, capsys):
+    import main as paper_main
+
+    monkeypatch.setattr(adapter, "biblio_available", lambda: False)
+    for name in ("search_biblio_papers", "search_biblio_books", "download_book_file"):
+        monkeypatch.setattr(adapter, name, _fail_if_called)
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_pdf_via_biblio", _fail_if_called)
+    monkeypatch.setattr(sys, "argv", ["paper-agent", *argv])
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "Biblio channel unavailable" in captured.err
+    assert captured.out == ""
+
+
+def test_biblio_search_annas_exits_nonzero_when_annas_unavailable(monkeypatch, capsys):
+    import annas_adapter
+    import main as paper_main
+
+    monkeypatch.setattr(adapter, "biblio_available", lambda: True)
+    monkeypatch.setattr(annas_adapter, "annas_available", lambda: False)
+    monkeypatch.setattr(annas_adapter, "search_annas_books", _fail_if_called)
+    monkeypatch.setattr(adapter, "search_biblio_books", _fail_if_called)
+    monkeypatch.setattr(
+        sys, "argv", ["paper-agent", "biblio-search", "dune", "--kind", "books", "--annas"]
+    )
+
+    with pytest.raises(SystemExit) as exc_info:
+        paper_main.main()
+
+    assert exc_info.value.code == 1
+    captured = capsys.readouterr()
+    assert "Anna's channel unavailable" in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.parametrize("argv", BIBLIO_CLI_COMMANDS)
+def test_biblio_cli_process_exit_code_when_disabled(argv, tmp_path):
+    import os
+    import subprocess
+    from pathlib import Path
+
+    main_path = Path(__file__).resolve().parents[1] / "src" / "main.py"
+    env = dict(os.environ)
+    env.update({
+        "BIBLIO_ENABLED": "false",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PAPER_AGENT_AUTO_INGEST": "false",
+    })
+    result = subprocess.run(
+        [sys.executable, str(main_path), *argv],
+        text=True,
+        capture_output=True,
+        env=env,
+        cwd=tmp_path,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    assert "Biblio channel unavailable" in result.stderr
