@@ -1,7 +1,6 @@
 """HCN SEC (Aerolink) LLM client used by Paper Agent.
 
-The module accepts ``AEROLINK_API_KEYS`` / ``HCN_SEC_API_KEYS`` credentials
-(round-robin) and falls back to ``GENERAL_COMPUTE_API_KEYS``.  It preserves the
+The module rotates credentials for the active LLM provider. It preserves the
 small ``genai_client.models.generate_content`` surface used by existing Paper
 Agent callers while sending OpenAI-compatible chat-completion payloads to the
 General Compute endpoint (default ``https://api.generalcompute.com/v1``), model minimax-m2.7.
@@ -240,40 +239,10 @@ def _validate_model(model: str) -> str:
     return candidate
 
 
-def _split_keys(raw: str) -> list[str]:
-    """Split comma/newline/whitespace-separated credentials."""
-    return [value.strip() for value in raw.replace(",", " ").split() if value.strip()]
-
-
-def _configured_api_keys() -> list[str]:
-    if llm_config is not None:
-        cfg_keys = llm_config.get_api_keys()
-        if cfg_keys:
-            return list(dict.fromkeys(cfg_keys))
-    raw = (
-        os.environ.get("LLM_API_KEYS")
-        or os.environ.get("AEROLINK_API_KEYS")
-        or os.environ.get("HCN_SEC_API_KEYS")
-        or os.environ.get("GENERAL_COMPUTE_API_KEYS")
-        or os.environ.get("GENERAL_COMPUTE_API_KEY")
-        or ""
-    )
-    # Preserve order while preventing accidental duplicate slots.
-    return list(dict.fromkeys(_split_keys(raw)))
-
-
 def _get_general_compute_base_url() -> str:
-    base_url = (
-        os.environ.get("GENERAL_COMPUTE_BASE_URL")
-        or os.environ.get("LLM_BASE_URL")
-        or os.environ.get("AEROLINK_BASE_URL")
-        or os.environ.get("HCN_SEC_BASE_URL")
-        or getattr(config, "GENERAL_COMPUTE_BASE_URL", None)
-        or (llm_config.get_base_url() if llm_config is not None else "https://api.apinex.bond/v1")
-    ).strip().rstrip("/")
-    if base_url.endswith("/chat/completions"):
-        return base_url
-    return f"{base_url}/chat/completions"
+    if llm_config is not None:
+        return llm_config.get_chat_completions_url()
+    return "https://api.generalcompute.com/v1/chat/completions"
 
 
 def _resolve_model(model: Optional[str] = None) -> str:
@@ -514,7 +483,13 @@ class RotatingOpenAIClient:
     """Thread-safe round-robin state for HCN SEC credentials."""
 
     def __init__(self, api_keys: Optional[list[str]] = None):
-        self.api_keys = list(api_keys) if api_keys is not None else _configured_api_keys()
+        self.endpoint_url = None
+        if api_keys is None:
+            if llm_config is not None:
+                self.endpoint_url, api_keys = llm_config.get_request_credentials()
+            self.api_keys = list(dict.fromkeys(api_keys or []))
+        else:
+            self.api_keys = list(api_keys)
         self.keys = self.api_keys  # Compatibility with older diagnostics/tests.
         # Seed with the runner-provided offset so parallel pipelines start at
         # distinct keys instead of all hammering the first slot.
@@ -590,9 +565,7 @@ class RotatingOpenAIClient:
         with self._lock:
             if not self.api_keys:
                 raise GeneralComputeError(
-                    "No General Compute API key configured. Set "
-                    "AEROLINK_API_KEYS, HCN_SEC_API_KEYS, or "
-                    "GENERAL_COMPUTE_API_KEYS.",
+                    "No API key configured for the active LLM provider.",
                     category="configuration",
                 )
             now = time.monotonic()
@@ -880,7 +853,7 @@ def generate_content_with_retry(
                 # worker was queued on the in-flight gate.
                 _raise_if_provider_circuit_open()
                 response = _get_http_session().post(
-                    _get_general_compute_base_url(),
+                    openai_rotating_client.endpoint_url or _get_general_compute_base_url(),
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",
