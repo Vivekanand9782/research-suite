@@ -75,7 +75,6 @@ def offline_dns(monkeypatch):
 @pytest.mark.parametrize(("command", "service"), [
     ("scrape-hybrid", "General Compute"),
     ("asta", "General Compute"),
-    ("feynman", "Semantic Scholar"),
 ])
 def test_offline_research_commands_fail_without_backoff(
     command, service, offline_dns, tmp_path, monkeypatch, capsys
@@ -104,7 +103,7 @@ def test_offline_research_commands_fail_without_backoff(
         assert not output.exists()
 
 
-@pytest.mark.parametrize("command", ["asta", "feynman"])
+@pytest.mark.parametrize("command", ["asta"])
 def test_synthesis_provider_error_is_not_exported_as_a_result(command, tmp_path, monkeypatch):
     def generate(**kwargs):
         if kwargs["contents"].startswith("You are an ASTA-v0"):
@@ -838,7 +837,7 @@ def test_hybrid_rank_only_skips_synthesis_and_direct_pdf_download(
 
 
 def test_hybrid_synthesize_flag_enables_synthesis(tmp_path, monkeypatch):
-    """--synthesize opts back into the ASTA/Feynman agents; without it (see
+    """--synthesize opts back into the ASTA agents; without it (see
     test_hybrid_rank_only_skips_synthesis) synthesis stays off by default."""
     calls = {}
 
@@ -1142,7 +1141,7 @@ def test_hybrid_ingest_existing_matches_local_and_reports_missing(tmp_path, monk
 
 @pytest.mark.parametrize(
     "subcmd",
-    ["scrape", "pipeline", "filter", "compare", "review", "apply-feedback", "recommend"],
+    ["scrape", "pipeline", "filter", "compare", "review", "apply-feedback", "recommend", "feynman"],
 )
 def test_purged_subcommands_are_rejected(subcmd, monkeypatch):
     monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), subcmd])

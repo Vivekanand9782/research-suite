@@ -7,7 +7,7 @@
 #   3. After all discovery jobs finish, download PDFs serially by theme. Each
 #      downloader still uses DOWNLOAD_WORKERS internally, but separate downloader
 #      processes never race in the shared PDF directory.
-#   4. Never invoke ASTA or Feynman synthesis; PDF downloads ingest into
+#   4. Never invoke ASTA synthesis; PDF downloads ingest into
 #      Research Wiki unless DOWNLOAD_ONLY=1.
 #
 # Run from any directory:

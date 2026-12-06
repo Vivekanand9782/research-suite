@@ -653,8 +653,8 @@ def main():
         help="Skip downloading; match existing local PDFs by DOI/title and ingest them.",
     )
     scrape_hybrid_parser.add_argument("--synthesize", action="store_true",
-        help="Also run the ASTA + Feynman literature-synthesis agents "
-             "(comparison table, ScholarQA synthesis, Feynman analysis). OFF "
+        help="Also run the ASTA literature-synthesis agents "
+             "(comparison table, ScholarQA synthesis). OFF "
              "by default: these analysis files are not used for discovery or "
              "download and add significant LLM cost/latency.")
     scrape_hybrid_parser.add_argument("--secondary-abstract-ranking", action="store_true",
@@ -712,13 +712,6 @@ def main():
         default=None,
         help="Optional output markdown file path",
     )
-    # Feynman Research Skills Command
-    feynman_parser = subparsers.add_parser(
-        "feynman",
-        help="Run Feynman Research Skills (consensus, contradictions, PI mapping, open questions)"
-    )
-    feynman_parser.add_argument("query", help="Research query or topic to analyze with Feynman skills")
-    feynman_parser.add_argument("--output", default=None, help="Optional output markdown file path")
 
     ingest_parser = subparsers.add_parser(
         "ingest", help="Ingest local PDFs or existing matches for DOI/DOI-list/BibTeX/Markdown into Research Wiki"
@@ -1121,24 +1114,6 @@ def main():
             with open(args.output, "w", encoding="utf-8") as f:
                 f.write(result)
             print(f"\n[+] Saved ASTA output to: {args.output}")
-
-    elif args.command == "feynman":
-        import feynman_adapter
-        from genai_client import GeneralComputeError
-
-        try:
-            result = feynman_adapter.run_feynman_workflow(args.query)
-        except (DiscoveryError, GeneralComputeError) as exc:
-            raise SystemExit(f"feynman: {exc}") from None
-        print("\n" + "=" * 80)
-        print(" FEYNMAN RESEARCH ANALYSIS")
-        print("=" * 80 + "\n")
-        print(result)
-        if args.output:
-            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-            with open(args.output, "w", encoding="utf-8") as f:
-                f.write(result)
-            print(f"\n[+] Saved Feynman output to: {args.output}")
 
     elif args.command == "biblio-search":
         import biblio_adapter

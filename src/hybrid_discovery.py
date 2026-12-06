@@ -2761,9 +2761,9 @@ Rules:
             f"(auto-download threshold {effective_download_threshold})."
         )
 
-        # ── ASTA & Feynman Synthesis Integration (Parallel) ──────────────
+        # ── ASTA Synthesis Integration (Parallel) ────────────────────────
         print("\n" + "─" * 80)
-        print("ASTA & FEYNMAN AGENTS: Parallel Literature Synthesis & Analysis")
+        print("ASTA AGENTS: Parallel Literature Synthesis & Analysis")
         print("─" * 80)
 
         # Deep-copy papers for synthesis agents — ASTA ScholarQA's
@@ -2796,28 +2796,16 @@ Rules:
             except Exception as e:
                 return f"  [!] ASTA ScholarQA skipped/errored: {e}"
 
-        def _run_feynman_review():
-            try:
-                import feynman_adapter
-                feynman_md = feynman_adapter.run_feynman_workflow(research_question, synthesis_papers)
-                feynman_file = os.path.join(output_dir, "feynman_lit_analysis.md")
-                with open(feynman_file, "w", encoding="utf-8") as f:
-                    f.write(feynman_md)
-                return "  [+] Saved Feynman Literature Analysis → " + feynman_file
-            except Exception as e:
-                return f"  [!] Feynman Analysis skipped/errored: {e}"
-
         if run_synthesis:
-            with ThreadPoolExecutor(max_workers=3) as synth_executor:
+            with ThreadPoolExecutor(max_workers=2) as synth_executor:
                 synth_futures = [
                     synth_executor.submit(_run_asta_table),
                     synth_executor.submit(_run_asta_scholarqa),
-                    synth_executor.submit(_run_feynman_review),
                 ]
                 for sf in as_completed(synth_futures):
                     print(sf.result())
         else:
-            print("  [*] Synthesis agents skipped (pass --synthesize to enable ASTA + Feynman analysis).")
+            print("  [*] Synthesis agents skipped (pass --synthesize to enable ASTA analysis).")
 
         # ─────────────────────────────────────────────────────────────────────
         # SUMMARY
