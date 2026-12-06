@@ -170,8 +170,30 @@ def openlibrary_get(endpoint: str, params: dict) -> dict | None:
             return None
 
 
+def _strip_doi_prefix(doi: str) -> str:
+    """Strip resolver URL/label prefixes without corrupting the DOI itself.
+
+    ``str.lstrip`` must not be used here: it removes a *character set*, which
+    mangles DOIs such as ``http://dx.doi.org/…`` into ``x.doi.org/…``.
+    """
+    cleaned = str(doi or "").strip()
+    lowered = cleaned.lower()
+    for prefix in (
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "https://doi.org/",
+        "http://doi.org/",
+    ):
+        if lowered.startswith(prefix):
+            return cleaned[len(prefix):].strip()
+    label_match = re.match(r"^doi\s*:\s*", cleaned, flags=re.IGNORECASE)
+    if label_match:
+        return cleaned[label_match.end():].strip()
+    return cleaned
+
+
 def fetch_by_doi(doi: str, email: str = "") -> dict | None:
-    doi_clean = doi.strip().lstrip("https://doi.org/").lstrip("http://doi.org/")
+    doi_clean = _strip_doi_prefix(doi)
     data = crossref_get(f"/works/{urllib.parse.quote(doi_clean)}", {}, email)
     if data and data.get("status") == "ok":
         return data["message"]
@@ -214,7 +236,7 @@ def search_by_author_title(author: str, title: str, email: str = "") -> dict | N
 def fetch_abstract_openalex(doi: str, email: str = "") -> str | None:
     """Fetch just the abstract from OpenAlex using its inverted index."""
     if not doi: return None
-    doi_clean = doi.strip().lstrip("https://doi.org/").lstrip("http://doi.org/")
+    doi_clean = _strip_doi_prefix(doi)
     url = f"https://api.openalex.org/works/https://doi.org/{doi_clean}"
     if email: url += f"?mailto={email}"
     # Rotate &api_key= across configured OpenAlex keys (~1000 req/day each).

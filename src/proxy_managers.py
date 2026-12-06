@@ -39,9 +39,10 @@ class OpenAlexKeyManager:
             return key
 
     def rotate(self) -> None:
-        with self.lock:
-            if self.keys:
-                self.current_index = (self.current_index + 1) % len(self.keys)
+        # get_key() already advances the round-robin index on every call, so
+        # the failed key is past the cursor already. An extra advance here
+        # would skip a healthy key (same contract as ScraperAPI/BrightData).
+        pass
 
 
 openalex_key_manager = OpenAlexKeyManager()
@@ -177,9 +178,11 @@ class FirecrawlManager:
             return key
 
     def rotate(self) -> None:
-        with self.lock:
-            if self.keys:
-                self.current_index = (self.current_index + 1) % len(self.keys)
+        # get_key() already advances the round-robin index on every call, so
+        # a key rejected with 401/403 is past the cursor already. Advancing
+        # again here would skip a healthy key — and with two configured keys
+        # it would keep retrying the same rejected key.
+        pass
 
 
 firecrawl_manager = FirecrawlManager()
@@ -189,6 +192,54 @@ def _fetch_landing_html_with_firecrawl(url: str, timeout: int = 60) -> tuple[str
     """Fetch a publisher landing-page through Firecrawl as a Cloudflare-bypass proxy."""
     if not req_lib or not firecrawl_manager.keys or not _FIRECRAWL_ENABLED:
         return None, None
+
+    try:
+        url = _validate_public_url(url)
+    except UnsafeURLError:
+        return None, None
+
+    max_attempts = len(firecrawl_manager.keys)
+    for _ in range(max_attempts):
+        _raise_if_cancelled()
+        key = firecrawl_manager.get_key()
+        if not key:
+            break
+        try:
+            resp = req_lib.post(
+                'https://api.firecrawl.dev/v1/scrape',
+                json={
+                    "url": url,
+                    "formats": ["rawHtml"],
+                    "onlyMainContent": False,
+                },
+                headers={
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                },
+                timeout=_bounded_timeout(timeout),
+            )
+            if resp.status_code == 429:
+                break
+            if resp.status_code in (401, 403):
+                firecrawl_manager.rotate()
+                continue
+            if resp.status_code != 200:
+                break
+            data = resp.json() or {}
+            if not data.get("success"):
+                break
+            d = data.get("data") or {}
+            raw_html = d.get("rawHtml") or d.get("html") or ""
+            final_url = (d.get("metadata") or {}).get("sourceURL") or url
+            if raw_html:
+                return raw_html, final_url
+            break
+        except Exception as exc:
+            _safe_print(
+                f"      [!] Firecrawl landing-page fetch error: {type(exc).__name__}"
+            )
+            break
+    return None, None
 
 
 _OPENALEX_CONTENT_BUDGET_LOCK = Lock()
