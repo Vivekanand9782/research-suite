@@ -249,7 +249,7 @@ def fake_daemon(tmp_path):
     )
     launcher = (
         "import gemma_retrieval as g,sys; cls=g.GemmaWorker; "
-        "g.GemmaWorker=lambda **kw: cls([sys.executable,'-u',sys.argv[2],sys.argv[3]],use_daemon=False); "
+        "g.GemmaWorker=lambda **kw: cls([sys.executable,'-u',sys.argv[2],sys.argv[3]],**kw); "
         "g._serve_worker_daemon(sys.argv[1],float(sys.argv[4]))"
     )
     processes = []

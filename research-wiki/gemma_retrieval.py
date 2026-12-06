@@ -56,14 +56,20 @@ class GemmaError(RuntimeError):
     pass
 
 
+class _WorkerShutdown(Exception):
+    pass
+
+
 class GemmaWorker:
     """The existing helper embeds text; it never generates answers or calls an API."""
 
-    def __init__(self, command=None, *, use_daemon: bool | None = None, socket_path: str | Path | None = None):
+    def __init__(self, command=None, *, use_daemon: bool | None = None, socket_path: str | Path | None = None,
+                 should_stop: Callable[[], bool] | None = None):
         self.command = command or [shutil.which("digup") or "/Applications/DigUp.app/Contents/Helpers/digup", "worker", "--text-only"]
         self.use_daemon = (command is None and os.environ.get("GEMMA_WORKER_DAEMON", "1") != "0") if use_daemon is None else use_daemon
         self.socket_path = Path(socket_path or os.environ.get("GEMMA_WORKER_SOCKET") or
                                 (Path(tempfile.gettempdir()) / f"antigravity-gemma-{os.getuid()}.sock"))
+        self.should_stop = should_stop
         self.messages = queue.Queue()
         self.serial = 0
         self.process = None
@@ -147,10 +153,19 @@ class GemmaWorker:
             self.messages.put(EOFError("embedding helper exited"))
 
     def _receive(self):
-        try:
-            value = self.messages.get(timeout=120)
-        except queue.Empty as exc:
-            raise GemmaError("Local embedding helper timed out") from exc
+        deadline = time.monotonic() + 120
+        while True:
+            remaining = max(0.0, deadline - time.monotonic())
+            if self.should_stop is not None:
+                if self.should_stop():
+                    raise _WorkerShutdown
+                remaining = min(remaining, 0.25)
+            try:
+                value = self.messages.get(timeout=remaining)
+                break
+            except queue.Empty as exc:
+                if time.monotonic() >= deadline:
+                    raise GemmaError("Local embedding helper timed out") from exc
         if isinstance(value, Exception) or not isinstance(value, dict):
             raise GemmaError(f"Invalid embedding helper response: {value}")
         return value
@@ -272,7 +287,7 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
 
         if shutdown:
             return
-        with GemmaWorker(use_daemon=False) as worker:
+        with GemmaWorker(use_daemon=False, should_stop=lambda: shutdown) as worker:
             deadline = time.monotonic() + idle_seconds
             while not shutdown and worker.process.poll() is None:
                 remaining = deadline - time.monotonic()
@@ -328,6 +343,8 @@ def _serve_worker_daemon(socket_path, idle_seconds=180.0):
                             except OSError:
                                 break
                             deadline = time.monotonic() + idle_seconds
+    except _WorkerShutdown:
+        pass
     finally:
         if previous_handler is not None:
             signal.signal(signal.SIGTERM, previous_handler)
