@@ -1,6 +1,7 @@
 """Tests for the retrieval-side identity gate.
 
-    cd /Users/vivekanandsirohi/Desktop/antigravity
+From the repository root:
+
     .venv/bin/python -m pytest research-wiki/tests/test_corpus_identity_gate.py -q
 """
 from __future__ import annotations

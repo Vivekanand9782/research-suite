@@ -18,6 +18,7 @@ if str(WORKSPACE_ROOT) not in sys.path:
     sys.path.insert(0, str(WORKSPACE_ROOT))
 
 from rag_engine import CitationBackfillResult, ClaimVerificationResult, RAGEngine
+from research_retrieval import UnsupportedSQLiteVersion
 
 
 def print_banner():
@@ -183,7 +184,11 @@ def main(argv: list[str] | None = None) -> int:
         resolved_top_k = 10
     top_k_label = "adaptive" if resolved_top_k is None else str(resolved_top_k)
     engine_kwargs = {"wiki_folder": args.wiki_dir} if args.wiki_dir is not None else {}
-    engine = RAGEngine(gemma=True, **engine_kwargs) if args.gemma else RAGEngine(**engine_kwargs)
+    try:
+        engine = RAGEngine(gemma=True, **engine_kwargs) if args.gemma else RAGEngine(**engine_kwargs)
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if args.build_embeddings:
         from gemma_retrieval import GemmaError
         try:
