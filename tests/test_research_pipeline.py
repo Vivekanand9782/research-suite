@@ -3,7 +3,7 @@
 import runpy
 import subprocess
 from pathlib import Path
-from unittest.mock import Mock, call
+from unittest.mock import ANY, Mock, call
 
 import pytest
 import yaml
@@ -82,9 +82,25 @@ def run(monkeypatch):
 def test_runner_passes_literal_arguments(main, run, args, topic, question):
     assert main(args) == 0
     assert run.call_args_list == [
-        call(["paper-agent", "scrape-hybrid", "--yes", "--", topic], check=False),
+        call(
+            ["paper-agent", "scrape-hybrid", "--yes", "--output-dir", ANY, "--", topic],
+            check=False,
+        ),
         call(["rag-query", "--", question], check=False),
     ]
+
+
+def test_runner_keeps_separate_reports_and_checkpoints_per_topic(main, run):
+    root = Path("pipeline_output") / "hybrid_discovery"
+    for args in (["Wheat / Rust"], [" Wheat / Rust ", "More detail?"], ["Wheat Rust"]):
+        assert main(args) == 0
+    first, repeat, other = [Path(invocation.args[0][4]) for invocation in run.call_args_list[::2]]
+
+    assert first == repeat
+    assert first != other
+    assert first.parent == other.parent == root
+    assert first.name.startswith("wheat-rust-")
+    assert other.name.startswith("wheat-rust-")
 
 
 @pytest.mark.parametrize("args", [[], ["   "], ["topic", "question", "extra"]])
@@ -100,7 +116,8 @@ def test_runner_stops_after_failed_ingestion(main, run, capsys):
 
     assert main(["wheat rust"]) == 17
     run.assert_called_once_with(
-        ["paper-agent", "scrape-hybrid", "--yes", "--", "wheat rust"], check=False
+        ["paper-agent", "scrape-hybrid", "--yes", "--output-dir", ANY, "--", "wheat rust"],
+        check=False,
     )
     assert "Paper discovery and ingestion failed (exit status 17)" in capsys.readouterr().err
 

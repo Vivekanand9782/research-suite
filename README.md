@@ -78,6 +78,8 @@ After completing the Quickstart, open this repository in your agent and make sur
 
 Without a question, the topic doubles as the Wiki query. The command searches for papers, downloads approved PDFs, and ingests available PDFs before querying. If discovery or ingestion exits with an error, the query does not run. The query searches the entire Wiki, including any papers already in it; the agent cites the papers that support its answer.
 
+Each topic has its own directory under `pipeline_output/hybrid_discovery/` for reports and checkpoints. Running the same topic again uses the same directory, even if the Wiki question changes.
+
 | Coding agent | How to invoke it |
 | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/skills) | `/research` from the project commands. |
