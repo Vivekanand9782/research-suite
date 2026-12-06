@@ -1,3 +1,4 @@
+import socket
 import sys
 import types
 
@@ -7,6 +8,8 @@ import requests
 import hybrid_discovery
 import s2_api
 import scholarly_search
+import tinyfish_adapter
+from network_failures import NetworkUnavailable, SearchReachability
 
 
 def test_openalex_normalizes_structured_work(monkeypatch):
@@ -249,16 +252,52 @@ def test_s2_strict_connection_mode_still_retries_transient_failures(monkeypatch,
     sleeps = []
     monkeypatch.setattr(s2_api.time, "sleep", sleeps.append)
 
+    reachability = SearchReachability()
     result = manager.make_request(
-        "https://api.semanticscholar.org/x", max_retries=2, raise_on_connection_failure=True
+        "https://api.semanticscholar.org/x", max_retries=2, reachability=reachability
     )
     assert result == {}
+    assert reachability.responded and not reachability.unreachable_provider
     assert len(keys) == 2
     if failure == 429:
         assert keys[0] != keys[1]
         assert not sleeps
     else:
         assert any(delay >= 1 for delay in sleeps)
+
+
+@pytest.mark.parametrize(("tinyfish_offline", "s2_state", "unreachable"), [
+    (True, "disabled", True),
+    (True, "breaker-open", True),
+    (True, "http-404", False),
+    (False, "disabled", False),
+    (False, "offline", False),
+])
+def test_strict_search_requires_a_reachable_provider_not_a_nonempty_result(
+    monkeypatch, tinyfish_offline, s2_state, unreachable
+):
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError(socket.gaierror(socket.EAI_AGAIN, "DNS unavailable"))
+
+    def empty(*args, **kwargs):
+        return _FakeResp(200)
+
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "test-key")
+    monkeypatch.setattr(tinyfish_adapter.requests, "get", offline if tinyfish_offline else empty)
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_ENABLED", "false" if s2_state == "disabled" else "true")
+    manager = s2_api.SemanticScholarKeyManager()
+    if s2_state == "breaker-open":
+        monkeypatch.setattr(manager, "_circuit_open", lambda: True)
+    monkeypatch.setattr(s2_api, "s2_manager", manager)
+    fake_get = offline if s2_state == "offline" else lambda *a, **kw: _FakeResp(404)
+    monkeypatch.setattr(s2_api, "_get_s2_session", lambda: types.SimpleNamespace(get=fake_get))
+    monkeypatch.setattr(s2_api.time, "sleep", lambda seconds: pytest.fail(f"unexpected retry: {seconds}s"))
+
+    if unreachable:
+        with pytest.raises(NetworkUnavailable, match="Could not connect to TinyFish"):
+            s2_api.search_papers("topic", require_connection=True)
+    else:
+        assert s2_api.search_papers("topic", require_connection=True) == []
 
 
 def test_s2_circuit_breaker_trips_and_fast_fails_during_cooldown(monkeypatch):
