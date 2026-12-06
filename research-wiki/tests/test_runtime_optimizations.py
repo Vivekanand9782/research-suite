@@ -7,6 +7,8 @@ import sys
 import threading
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -133,6 +135,7 @@ def _search_fixture(tmp_path):
     return search
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_summary_search_cache_returns_independent_results(tmp_path):
     search = _search_fixture(tmp_path)
     original_score = search._bm25_score
@@ -226,6 +229,7 @@ def _raw_search_fixture(tmp_path):
     return search, raw_path
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_evidence_skips_summary_stage_and_keeps_line_provenance(tmp_path):
     search, _ = _raw_search_fixture(tmp_path)
 
@@ -247,6 +251,7 @@ def test_evidence_skips_summary_stage_and_keeps_line_provenance(tmp_path):
     assert search.last_search_report["raw_documents_scanned"] == 0
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_raw_passage_index_invalidates_when_source_changes(tmp_path, monkeypatch):
     monkeypatch.setenv("WIKI_SEARCH_VALIDATION_INTERVAL", "0")
     search, raw_path = _raw_search_fixture(tmp_path)
@@ -269,6 +274,7 @@ def test_raw_passage_index_invalidates_when_source_changes(tmp_path, monkeypatch
     assert search.last_search_report["raw_index_used"] is True
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_evidence_falls_back_to_raw_scan_when_fts_build_fails(tmp_path, monkeypatch):
     import sqlite3
 
@@ -286,6 +292,7 @@ def test_evidence_falls_back_to_raw_scan_when_fts_build_fails(tmp_path, monkeypa
     assert search.last_search_report["raw_documents_scanned"] == 1
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_build_index_warms_raw_passage_index(tmp_path):
     from research_retrieval import FullTextSearch
 
