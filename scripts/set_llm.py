@@ -92,26 +92,18 @@ def main():
             updates["LLM_BASE_URL"] = base_url
         if not args.model and "default_model" in preset:
             updates["LLM_MODEL"] = preset["default_model"]
-            updates["GENERAL_COMPUTE_MODEL"] = preset["default_model"]
-            updates["AEROLINK_MODEL"] = preset["default_model"]
-            updates["HCN_SEC_MODEL"] = preset["default_model"]
             updates["FILTER_MODEL"] = preset["default_model"]
 
     if args.model:
         updates["LLM_MODEL"] = args.model
         # Keep legacy aliases in sync so external CLIs reading those also pick it up
-        updates["GENERAL_COMPUTE_MODEL"] = args.model
-        updates["AEROLINK_MODEL"] = args.model
-        updates["HCN_SEC_MODEL"] = args.model
         updates["FILTER_MODEL"] = args.model
         updates["AI_MODEL"] = args.model
         updates["RAG_MODEL"] = args.model
         updates["RESEARCH_AGENT_MODEL"] = args.model
-        updates["OPENAI_MODEL"] = args.model
 
     if args.long_context_model:
         updates["LLM_LONG_CONTEXT_MODEL"] = args.long_context_model
-        updates["GENERAL_COMPUTE_LONG_CONTEXT_MODEL"] = args.long_context_model
 
     if args.filter_model:
         updates["LLM_FILTER_MODEL"] = args.filter_model
