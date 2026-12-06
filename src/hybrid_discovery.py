@@ -11,12 +11,10 @@ import os
 import re
 import logging
 from typing import List, Dict, Tuple, Optional, Sequence, Union, Mapping
-from pathlib import Path
 
 logger = logging.getLogger(__name__)
 import concurrent.futures
 from concurrent.futures import ThreadPoolExecutor, as_completed
-import threading
 import enricher
 import parser as paper_parser
 import title_ranker
@@ -484,7 +482,7 @@ Rules:
             try:
                 papers = search_papers(query, max_results=20)
                 return idx, query, papers or []
-            except Exception as e:
+            except Exception:
                 return idx, query, []
 
         with ThreadPoolExecutor(max_workers=self.network_workers) as executor:

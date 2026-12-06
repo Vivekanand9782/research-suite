@@ -1,9 +1,7 @@
 """Unit and integration tests for calibrated Stage 1 seed selection, downloader gating, and connector telemetry in HybridDiscovery."""
 
 import json
-from pathlib import Path
-from typing import Any, Dict, List
-import pytest
+from typing import Any, Dict
 
 from hybrid_discovery import HybridDiscovery
 from hybrid_precision import (

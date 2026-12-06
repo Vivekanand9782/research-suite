@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Iterable
 
 from molecular_roles import (
     EVIDENCE_DIRECTNESS,
@@ -1153,11 +1152,6 @@ def sections_for(paper_type: str) -> tuple[SectionRule, ...]:
 def headers_for(paper_type: str) -> list[str]:
     """Return the heading-name list for ``paper_type``."""
     return [s.name for s in sections_for(paper_type)]
-
-
-def format_required_headings_block_for(paper_type: str) -> str:
-    """Like ``format_required_headings_block`` but per paper type."""
-    return "\n".join(s.heading for s in sections_for(paper_type))
 
 
 def format_section_rules_block_for(paper_type: str) -> str:
