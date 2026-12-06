@@ -66,7 +66,7 @@ def offline_dns(monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
     monkeypatch.setenv("NO_PROXY", "*")
-    monkeypatch.setattr(tinyfish_adapter, "search_research_papers", lambda *a, **kw: [])
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "")
     monkeypatch.setenv("SEMANTIC_SCHOLAR_ENABLED", "true")
     monkeypatch.setattr(s2_api, "s2_manager", s2_api.SemanticScholarKeyManager())
     return hosts
@@ -214,6 +214,51 @@ def test_title_only_offline_download_is_not_cached_as_unavailable(
     assert report["status"] == "partial"
     assert record["status"] == "unavailable"
     assert record["attempt_count"] == 2
+
+
+@pytest.mark.parametrize("tinyfish_responds", [False, True])
+def test_title_only_download_counts_tinyfish_reachability(
+    tinyfish_responds, offline_dns, tmp_path, monkeypatch
+):
+    source = tmp_path / "papers.md"
+    source.write_text("## Example paper about soil carbon\n", encoding="utf-8")
+    output = tmp_path / "pdfs"
+    monkeypatch.setattr(paper_main.config, "SHARED_PDF_DIR", str(output))
+    monkeypatch.setattr(paper_main.config, "SOURCE_TITLES_WORKBOOK", str(tmp_path / "titles.xlsx"))
+    monkeypatch.setattr(paper_main.paper_parser, "fetch_pdf_from_google_scholar", lambda *a: (False, None))
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output),
+    ])
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "test-key")
+    tinyfish_calls = []
+
+    def tinyfish_get(url, **kwargs):
+        tinyfish_calls.append(url)
+        if not tinyfish_responds:
+            raise requests.ConnectionError(socket.gaierror(socket.EAI_AGAIN, "DNS unavailable"))
+        return types.SimpleNamespace(status_code=200, json=lambda: {"results": []})
+
+    monkeypatch.setattr(tinyfish_adapter.requests, "get", tinyfish_get)
+    if tinyfish_responds:
+        paper_main.main()
+    else:
+        # Only one DOI resolver has a hard failure, so TinyFish must count as the second.
+        original_urlopen = urllib.request.urlopen
+
+        def urlopen(request, **kwargs):
+            if request.host == "api.crossref.org":
+                return original_urlopen(request, **kwargs)
+            raise TimeoutError("title resolver timed out")
+
+        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+        with pytest.raises(SystemExit, match="download: Network error"):
+            paper_main.main()
+
+    report = json.loads((tmp_path / "download_report.json").read_text())
+    assert tinyfish_calls == ["https://api.search.tinyfish.ai"]
+    assert "api.crossref.org" in offline_dns
+    assert report["status"] == ("partial" if tinyfish_responds else "error")
+    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) != tinyfish_responds
 
 
 def test_enrich_forwards_documented_options(monkeypatch):
