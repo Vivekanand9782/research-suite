@@ -13,7 +13,6 @@ import pytest
 import requests
 
 import genai_client as gc
-from pdf_extractor import ResearchPaperExtractor
 
 
 
@@ -73,33 +72,31 @@ def run_with(manager, session, **kwargs):
         )
 
 
-def test_general_compute_key_parsing_accepts_three_keys():
+def test_provider_key_parsing_accepts_three_keys():
     env = {
-        "LLM_API_KEYS": "",
-        "GENERAL_COMPUTE_API_KEYS": "key1, key2\nkey3",
-        "GENERAL_COMPUTE_API_KEY": "",
-        "AEROLINK_API_KEYS": "",
-        "HCN_SEC_API_KEYS": "",
+        "LLM_PROVIDER": "custom",
+        "LLM_BASE_URL": "https://ci.invalid/v1",
+        "LLM_API_KEYS": "key1, key2\nkey3",
+        "LLM_API_KEY": "",
     }
-    with patch.dict(os.environ, env, clear=False):
+    with patch.dict(os.environ, env, clear=True):
         manager = gc.RotatingOpenAIClient()
     assert manager.keys == ["key1", "key2", "key3"]
 
 
-def test_single_key_fallback_and_legacy_credentials_are_ignored():
+def test_provider_single_key_fallback_and_other_provider_credentials_are_ignored():
     env = {
+        "LLM_PROVIDER": "custom",
+        "LLM_BASE_URL": "https://ci.invalid/v1",
         "LLM_API_KEYS": "",
-        "GENERAL_COMPUTE_API_KEYS": "",
-        "GENERAL_COMPUTE_API_KEY": "only-general-compute",
-        "AEROLINK_API_KEYS": "",
-        "HCN_SEC_API_KEYS": "",
+        "LLM_API_KEY": "only-custom",
         "OPENAI_API_KEY": "must-not-be-loaded-either",
     }
-    with patch.dict(os.environ, env, clear=False):
-        assert gc.RotatingOpenAIClient().keys == ["only-general-compute"]
+    with patch.dict(os.environ, env, clear=True):
+        assert gc.RotatingOpenAIClient().keys == ["only-custom"]
 
-    env["GENERAL_COMPUTE_API_KEY"] = ""
-    with patch.dict(os.environ, env, clear=False):
+    env["LLM_API_KEY"] = ""
+    with patch.dict(os.environ, env, clear=True):
         assert gc.RotatingOpenAIClient().keys == []
 
 
@@ -136,28 +133,6 @@ def test_openai_client_resolves_its_model_instead_of_general_compute_aliases():
             assert gc._resolve_model() == "neutral-model"
 
 
-def test_seed_page_uses_configured_filter_model_outside_registry():
-    model = "provider-specific-filter"
-    env = {
-        "LLM_PROVIDER": "general_compute",
-        "GENERAL_COMPUTE_FILTER_MODEL": model,
-        "GENERAL_COMPUTE_API_KEYS": "fixture",
-    }
-    session = FakeSession([completion("A factual definition.")])
-    extractor = ResearchPaperExtractor.__new__(ResearchPaperExtractor)
-    with (
-        patch.dict(os.environ, env, clear=True),
-        patch.object(gc.config, "FILTER_MODEL", gc.llm_config.get_filter_model()),
-        patch.object(gc, "openai_rotating_client", gc.RotatingOpenAIClient()),
-        patch.object(gc, "_get_http_session", return_value=session),
-    ):
-        page = extractor._generate_seed_page(
-            "Trait", "Concept", "This source describes a measured plant trait. " * 3, "Paper", "2026-01-01",
-        )
-    assert "A factual definition." in page
-    assert session.calls[0][1]["json"]["model"] == model
-
-
 def test_healthy_requests_round_robin_across_three_keys():
     manager = gc.RotatingOpenAIClient(["key1", "key2", "key3"])
     session = FakeSession([completion(str(i)) for i in range(4)])
@@ -183,7 +158,7 @@ def test_round_robin_selection_is_thread_safe():
 @pytest.mark.parametrize(
     ("configured", "expected"),
     [
-        ("https://api.generalcompute.com/v1", "https://api.generalcompute.com/v1/chat/completions"),
+        ("https://example.test/v1", "https://example.test/v1/chat/completions"),
         ("https://example.test/v1/", "https://example.test/v1/chat/completions"),
         ("https://example.test/v1/chat/completions", "https://example.test/v1/chat/completions"),
         ("https://example.test/v1/chat/completions/", "https://example.test/v1/chat/completions"),
@@ -191,22 +166,21 @@ def test_round_robin_selection_is_thread_safe():
 )
 def test_endpoint_normalization_never_duplicates_path(configured, expected):
     env = {
-        "GENERAL_COMPUTE_BASE_URL": configured,
-        "AEROLINK_BASE_URL": "",
-        "HCN_SEC_BASE_URL": "",
+        "LLM_BASE_URL": configured,
+        "LLM_API_KEY": "fixture",
     }
-    with patch.dict(os.environ, env, clear=False):
+    with patch.dict(os.environ, env, clear=True):
         assert gc._get_general_compute_base_url() == expected
 
 
-def test_only_two_working_models_are_accepted_before_transport():
+def test_only_supported_models_are_accepted_before_transport():
     assert gc._resolve_model("gpt-oss-120b") == "gpt-oss-120b"
     assert gc._resolve_model("minimax-m2.7") == "minimax-m2.7"
     session = FakeSession([completion()])
     with (
         patch.object(gc, "openai_rotating_client", gc.RotatingOpenAIClient(["key1"])),
         patch.object(gc, "_get_http_session", return_value=session),
-        pytest.raises(gc.GeneralComputeError, match="Unsupported General Compute model"),
+        pytest.raises(gc.GeneralComputeError, match="Unsupported LLM provider model"),
     ):
         gc.generate_content_with_retry("gpt-4.1", "prompt", retries=1)
     assert session.calls == []
@@ -406,13 +380,7 @@ def test_context_error_switches_to_long_context_model_once():
             completion("long result"),
         ]
     )
-    # .env may legitimately export long-context model env vars; the config
-    # attribute under test only applies when those are unset.
-    env_vars = ["AEROLINK_LONG_CONTEXT_MODEL", "GENERAL_COMPUTE_LONG_CONTEXT_MODEL"]
-    with patch.object(gc.config, "GENERAL_COMPUTE_LONG_CONTEXT_MODEL", "minimax-m2.7"), \
-         patch.dict(os.environ, {k: "" for k in env_vars}):
-        for k in env_vars:
-            os.environ.pop(k, None)
+    with patch.dict(os.environ, {"LLM_LONG_CONTEXT_MODEL": "minimax-m2.7"}, clear=True):
         result = run_with(manager, session, model="gpt-oss-120b", retries=2)
     assert result.text == "long result"
     assert [call[1]["json"]["model"] for call in session.calls] == [

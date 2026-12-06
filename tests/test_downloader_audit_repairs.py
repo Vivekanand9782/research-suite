@@ -44,9 +44,7 @@ def _pdf_bytes():
     return b"%PDF-1.4\n" + b"x" * 1400
 
 
-def test_active_cascade_is_open_only_and_shadow_shims_cannot_network(
-    monkeypatch, tmp_path
-):
+def test_active_cascade_is_open_only():
     # The active downloader is legal/open-only: no shadow-library resolver is
     # wired into the cascade.
     impl = paper_parser._download_pdf_impl
@@ -56,30 +54,9 @@ def test_active_cascade_is_open_only_and_shadow_shims_cannot_network(
     assert "_try_libgen" not in source
     assert "_try_annas_archive" not in source
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("shadow compatibility helper attempted network/browser I/O")
-
-    monkeypatch.setattr(paper_parser, "_get_session", forbidden)
-    monkeypatch.setattr(paper_parser, "_safe_get", forbidden)
-    monkeypatch.setattr(paper_parser, "_download_with_headers", forbidden)
-    monkeypatch.setattr(paper_parser, "_download_with_playwright", forbidden)
-    monkeypatch.setattr(paper_parser.urllib.request, "urlopen", forbidden)
-
-    # _try_scihub survives only as an inert, fail-closed compatibility shim:
-    # it must report not-found without touching the network.
-    ok, reason = paper_parser._try_scihub(
-        "10.1000/example", str(tmp_path / "paper.pdf")
-    )
-    assert ok is False
-    assert reason is None or reason == ""
-
     ncbi_source = inspect.getsource(paper_parser.fetch_pdf_from_ncbi)
     assert "page.pdf" not in ncbi_source
     assert "HTML rendered" not in ncbi_source
-    # Mirror tuples retained as inert historical data (not empty).
-    assert len(paper_parser.SCIHUB_MIRRORS) > 0
-    assert len(paper_parser.SCINET_MIRRORS) > 0
-    assert len(paper_parser.ANNAS_ARCHIVE_MIRRORS) > 0
 
 
 def test_scraperapi_and_brightdata_gates_fail_closed(monkeypatch, tmp_path):

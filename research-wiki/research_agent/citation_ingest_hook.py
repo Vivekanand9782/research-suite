@@ -23,7 +23,7 @@ from pathlib import Path
 
 from research_retrieval import _is_excluded_path, _parse_frontmatter
 
-WIKI_DIR = Path(os.environ.get("ANTIGRAVITY_ROOT", Path.home() / "Desktop" / "antigravity")) / "research-wiki" / "wiki"
+WIKI_DIR = Path(os.environ.get("ANTIGRAVITY_ROOT", Path(__file__).resolve().parents[2])) / "research-wiki" / "wiki"
 GRAPH_PATH = WIKI_DIR / "citation_network.json"
 INDEX_PATH = WIKI_DIR.parent / "raw" / "raw_passage_index.sqlite3"
 

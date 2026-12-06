@@ -33,15 +33,8 @@ import llm_config
 @pytest.mark.parametrize(
     ("provider", "own_names"),
     [
-        ("general_compute", ("GENERAL_COMPUTE_API_KEYS", "GENERAL_COMPUTE_API_KEY")),
-        ("hcnsec", ("HCN_SEC_API_KEYS", "HCN_SEC_API_KEY", "HCNSEC_KEYS")),
         ("openai", ("OPENAI_API_KEY", "OPENAI_API_KEYS")),
-        ("deepseek", ("DEEPSEEK_API_KEY", "DEEPSEEK_API_KEYS")),
-        ("groq", ("GROQ_API_KEY", "GROQ_API_KEYS")),
-        ("ollama", ("OLLAMA_API_KEY",)),
-        ("apinex", ("APINEX_API_KEY",)),
-        ("bluesminds", ("BLUESMINDS_API_KEY", "BLUESMINDS_API_KEYS")),
-        ("justwoker", ("JUSTWOKER_API_KEY",)),
+        ("anthropic", ("ANTHROPIC_API_KEY", "ANTHROPIC_API_KEYS")),
         ("custom", ()),
         ("unlisted", ()),
     ],
@@ -69,24 +62,19 @@ def test_provider_keys_never_fall_back_to_another_preset(provider, own_names):
 @pytest.mark.parametrize(
     ("env", "endpoint", "keys"),
     [
-        ({}, "https://ci.invalid/v1/chat/completions", ["compute-fixture"]),
-        ({"LLM_PROVIDER": "deepseek"}, "https://api.deepseek.com/v1/chat/completions", ["deepseek-fixture"]),
-        ({"LLM_PROVIDER": "deepseek", "LLM_BASE_URL": "https://api.openai.com/v1"},
-         "https://api.openai.com/v1/chat/completions", []),
-        ({"LLM_BASE_URL": "https://api.deepseek.com.other.invalid/v1"},
-         "https://api.deepseek.com.other.invalid/v1/chat/completions", []),
-        ({"GENERAL_COMPUTE_BASE_URL": "https://api.openai.com/v1"},
+        ({"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "openai-fixture"},
          "https://api.openai.com/v1/chat/completions", ["openai-fixture"]),
+        ({"LLM_BASE_URL": "https://ci.invalid/v1", "LLM_API_KEY": "custom-fixture"},
+         "https://ci.invalid/v1/chat/completions", ["custom-fixture"]),
+        ({"ANTHROPIC_BASE_URL": "https://api.anthropic.com", "ANTHROPIC_API_KEY": "anthropic-fixture"},
+         "https://api.anthropic.com/chat/completions", ["anthropic-fixture"]),
+        ({"LLM_PROVIDER": "openai", "LLM_BASE_URL": "https://api.deepseek.com/v1",
+          "OPENAI_API_KEY": "openai-fixture", "LLM_API_KEY": "custom-fixture"},
+         "https://api.deepseek.com/v1/chat/completions", ["custom-fixture"]),
     ],
 )
 def test_request_credentials_match_endpoint(env, endpoint, keys):
-    defaults = {
-        "GENERAL_COMPUTE_BASE_URL": "https://ci.invalid/v1",
-        "GENERAL_COMPUTE_API_KEYS": "compute-fixture",
-        "DEEPSEEK_API_KEY": "deepseek-fixture",
-        "OPENAI_API_KEY": "openai-fixture",
-    }
-    with patch.dict(os.environ, {**defaults, **env}, clear=True):
+    with patch.dict(os.environ, env, clear=True):
         assert llm_config.get_request_credentials() == (endpoint, keys)
 
 
@@ -97,20 +85,19 @@ def test_ambiguous_base_url_is_rejected_before_selecting_credentials():
             llm_config.get_request_credentials()
 
 
-@pytest.mark.parametrize("provider", ["openai", "general_compute", "deepseek"])
-def test_cloud_provider_rejects_plaintext_before_selecting_credentials(provider):
-    preset = llm_config.PROVIDER_PRESETS[provider]
-    env = {
-        "LLM_BASE_URL": preset["base_url"].replace("https:", "http:", 1),
-        preset["env_key_names"][0]: "cloud-fixture",
-    }
-    with patch.dict(os.environ, env, clear=True):
+@pytest.mark.parametrize("base_env", [
+    {"LLM_BASE_URL": "http://api.openai.com/v1"},
+    {"OPENAI_API_BASE": "http://api.openai.com/v1"},
+    {"ANTHROPIC_BASE_URL": "http://api.anthropic.com"},
+])
+def test_cloud_provider_rejects_plaintext_before_selecting_credentials(base_env):
+    with patch.dict(os.environ, base_env, clear=True):
         with pytest.raises(ValueError, match="require HTTPS"):
             llm_config.get_request_credentials()
 
 
-def test_local_ollama_allows_http_credentials():
-    env = {"LLM_BASE_URL": "http://localhost:11434/v1", "OLLAMA_API_KEY": "local-fixture"}
+def test_local_custom_endpoint_allows_http_credentials():
+    env = {"LLM_BASE_URL": "http://localhost:11434/v1", "LLM_API_KEY": "local-fixture"}
     with patch.dict(os.environ, env, clear=True):
         assert llm_config.get_request_credentials() == (
             "http://localhost:11434/v1/chat/completions", ["local-fixture"],
@@ -118,13 +105,13 @@ def test_local_ollama_allows_http_credentials():
 
 
 def test_default_model_and_provider_resolution():
-    with patch.dict(os.environ, {}, clear=True):
-        assert llm_config.get_provider() == "general_compute"
-        assert llm_config.get_model() == "minimax-m2.7"
-        assert llm_config.get_base_url() == "https://api.generalcompute.com/v1"
-        assert llm_config.get_chat_completions_url() == "https://api.generalcompute.com/v1/chat/completions"
-        assert llm_config.get_max_output_tokens() == 128000
-        assert llm_config.get_context_length() == 192000
+    with patch.dict(os.environ, {"LLM_BASE_URL": "https://ci.invalid/v1"}, clear=True):
+        assert llm_config.get_provider() == "custom"
+        assert llm_config.get_model() == "gpt-4o"
+        assert llm_config.get_base_url() == "https://ci.invalid/v1"
+        assert llm_config.get_chat_completions_url() == "https://ci.invalid/v1/chat/completions"
+        assert llm_config.get_max_output_tokens() == 16384
+        assert llm_config.get_context_length() == 128000
 
 
 def test_master_model_override_via_llm_model_env():
@@ -135,63 +122,28 @@ def test_master_model_override_via_llm_model_env():
 
 
 def test_provider_preset_switching():
-    with patch.dict(os.environ, {"LLM_PROVIDER": "deepseek"}, clear=True):
-        assert llm_config.get_provider() == "deepseek"
-        assert llm_config.get_base_url() == "https://api.deepseek.com/v1"
-        assert llm_config.get_model() == "deepseek-chat"
+    with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
+        assert llm_config.get_provider() == "openai"
+        assert llm_config.get_base_url() == "https://api.openai.com/v1"
+        assert llm_config.get_model() == "gpt-4o"
 
 
 @pytest.mark.parametrize("provider, default, own_var", [
     ("openai", "gpt-4o", "OPENAI_MODEL"),
-    ("general_compute", "minimax-m2.7", "GENERAL_COMPUTE_MODEL"),
-    ("hcnsec", "kat-coder-pro-v2.5", "HCN_SEC_MODEL"),
-    ("deepseek", "deepseek-chat", None),
+    ("anthropic", "gpt-4o", "ANTHROPIC_MODEL"),
+    ("custom", "gpt-4o", None),
 ])
 def test_models_only_use_active_provider_aliases(provider, default, own_var):
-    env = dict.fromkeys(
-        {"OPENAI_MODEL", "GENERAL_COMPUTE_MODEL", "HCN_SEC_MODEL", "AEROLINK_MODEL"} - {own_var},
-        "foreign-model",
-    )
-    env.update(
-        LLM_PROVIDER=provider,
-        GENERAL_COMPUTE_LONG_CONTEXT_MODEL="compute-long",
-        GENERAL_COMPUTE_FILTER_MODEL="compute-filter",
-        GENERAL_COMPUTE_VISION_MODEL="compute-vision",
-    )
+    foreign_vars = {"OPENAI_MODEL", "ANTHROPIC_MODEL"} - {own_var}
+    env = dict.fromkeys(foreign_vars, "foreign-model")
+    env["LLM_PROVIDER"] = provider
     with patch.dict(os.environ, env, clear=True):
         assert llm_config.get_model() == default
-        if provider != "general_compute":
-            assert llm_config.get_long_context_model() == default
-            assert llm_config.get_filter_model() == default
-            assert llm_config.get_vision_model() == default
         if own_var:
             with patch.dict(os.environ, {own_var: "own-model"}):
                 assert llm_config.get_model() == "own-model"
                 with patch.dict(os.environ, {"LLM_MODEL": "neutral-model"}):
                     assert llm_config.get_model() == "neutral-model"
-
-
-@pytest.mark.parametrize("setting, resolver", [
-    ("MODEL", llm_config.get_model),
-    ("LONG_CONTEXT_MODEL", llm_config.get_long_context_model),
-    ("FILTER_MODEL", llm_config.get_filter_model),
-    ("VISION_MODEL", llm_config.get_vision_model),
-])
-def test_aerolink_model_overrides_follow_the_selected_url(setting, resolver):
-    env = {
-        "AEROLINK_BASE_URL": "https://gateway.invalid/v1",
-        f"AEROLINK_{setting}": "aero-model",
-        f"GENERAL_COMPUTE_{setting}": "foreign-model",
-    }
-    with patch.dict(os.environ, env, clear=True):
-        assert llm_config.get_provider() == "custom"
-        assert resolver() == "aero-model"
-        with patch.dict(os.environ, {f"LLM_{setting}": "neutral-model"}):
-            assert resolver() == "neutral-model"
-        with patch.dict(os.environ, {"LLM_BASE_URL": env["AEROLINK_BASE_URL"]}):
-            assert resolver() != "aero-model"
-        with patch.dict(os.environ, {"AEROLINK_BASE_URL": "https://api.openai.com/v1"}):
-            assert resolver() == "gpt-4o"
 
 
 def test_arbitrary_new_model_works_dynamically():
@@ -224,14 +176,14 @@ def test_set_llm_cli_writes_only_selected_provider_key(root):
     result = subprocess.run(
         [
             sys.executable, str(root / "scripts" / "set_llm.py"),
-            "--no-save", "--provider", "deepseek", "--keys", "write-fixture",
+            "--no-save", "--provider", "openai", "--keys", "write-fixture",
         ],
         capture_output=True,
         text=True,
         check=True,
     )
     updates = [line.strip() for line in result.stdout.splitlines() if " = " in line]
-    assert [line for line in updates if "_KEY" in line] == ["DEEPSEEK_API_KEY = [redacted]"]
+    assert [line for line in updates if "_KEY" in line] == ["OPENAI_API_KEY = [redacted]"]
     assert "write-fixture" not in result.stdout
 
 
@@ -268,7 +220,7 @@ def test_set_llm_refuses_to_write_keys_for_invalid_active_url(root, monkeypatch,
     script = str(root / "scripts" / "set_llm.py")
     monkeypatch.setattr(sys, "argv", [script, "--keys", "new-fixture"])
     monkeypatch.setattr(llm_config, "update_env_file", lambda updates: pytest.fail("wrote keys for invalid endpoint"))
-    env = {"LLM_BASE_URL": "not-a-url", "GENERAL_COMPUTE_API_KEYS": "old-fixture"}
+    env = {"LLM_BASE_URL": "not-a-url", "LLM_API_KEY": "old-fixture"}
     with patch.dict(os.environ, env, clear=True), pytest.raises(SystemExit) as exc:
         runpy.run_path(script, run_name="__main__")
     assert exc.value.code == 2
@@ -289,41 +241,6 @@ def test_invalid_base_url_does_not_break_wiki_imports_or_allow_requests():
     assert result.stdout.strip() == "config imported"
     assert result.returncode != 0
     assert "GeneralComputeError: Invalid LLM base URL" in result.stderr
-
-
-def test_summarizer_ignores_legacy_hcnsec_keys_for_other_providers(tmp_path, monkeypatch):
-    from types import SimpleNamespace
-
-    import summarize_pipeline
-
-    worklist = tmp_path / "worklist.json"
-    worklist.write_text("{}")
-    monkeypatch.setattr(summarize_pipeline, "WORKLIST_PATH", worklist)
-    monkeypatch.setattr(summarize_pipeline, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(summarize_pipeline, "build_queue", lambda *args: [{"stem": "paper"}])
-    env = {"LLM_PROVIDER": "deepseek", "HCNSEC_KEYS": "legacy-fixture"}
-    with patch.dict(os.environ, env, clear=True):
-        with pytest.raises(RuntimeError, match="No API keys configured for the active LLM provider"):
-            summarize_pipeline.run_batch(SimpleNamespace(topic=[], limit=None))
-
-
-@pytest.mark.parametrize("mode, expected", [
-    ("--status", "no prior runs"),
-    ("--dry-run", "Queue (1 papers):"),
-])
-def test_summarizer_offline_modes_do_not_require_keys(tmp_path, monkeypatch, capsys, mode, expected):
-    import summarize_pipeline
-
-    worklist = tmp_path / "worklist.json"
-    worklist.write_text("{}")
-    monkeypatch.setattr(summarize_pipeline, "WORKLIST_PATH", worklist)
-    monkeypatch.setattr(summarize_pipeline, "STATE_PATH", tmp_path / "state.json")
-    monkeypatch.setattr(summarize_pipeline, "build_queue", lambda *args: [{"stem": "paper", "topic": "test"}])
-    monkeypatch.setattr(summarize_pipeline, "run_batch", lambda args: pytest.fail("offline mode dispatched requests"))
-    monkeypatch.setattr(sys, "argv", ["summarize_pipeline", mode])
-    with patch.dict(os.environ, {"HCNSEC_KEYS": "legacy-fixture"}, clear=True):
-        summarize_pipeline.main()
-    assert expected in capsys.readouterr().out
 
 
 def test_propagation_to_subproject_configs():

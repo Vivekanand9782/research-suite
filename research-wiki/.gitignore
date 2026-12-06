@@ -56,22 +56,12 @@ raw/*.sqlite3*
 *.docx
 *.xlsx
 
-# Generated Knowledge Graph Vault (Generate on the fly via ingest_parallel.py)
-wiki/sources/
-wiki/entities/
-wiki/concepts/
-wiki/synthesis/
-wiki/.obsidian/
-wiki/search_index.json
-wiki/vocabulary_index.json
-wiki/unresolved_citations.json
-wiki_lint_report.md
-wiki_lint_semantic_report.md
+# Citation graph data (tracked)
+wiki/citation_network.json
 
 # Large run manifests and agent states
 agent_worklist*.json
 processed_papers.json
-resummarize_state.json
 census_report.json
 agent_render_report.json
 subagent_queue.json

@@ -916,7 +916,7 @@ def test_hybrid_uses_only_manifested_downloader_for_pdf_links():
 
     source = inspect.getsource(paper_main.main)
     assert "gs_papers_with_pdf" not in source
-    assert source.count("paper_parser.run_download") >= 3
+    assert source.count("paper_parser.run_download") >= 2
 
 
 def test_pmcid_normalization_and_ncbi_europepmc_path(tmp_path, monkeypatch):

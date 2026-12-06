@@ -17,7 +17,6 @@ Extraction & Indexing:
   For every newly acquired PDF:
   - Validates `%PDF-` header and size > 10KB
   - Extracts markdown via Indra OCR + LaTeX/Latin math sanitizer
-  - Generates official PageIndex hierarchical tree (`.tree.json`)
   - Incrementally updates SQLite FTS5 passage index & paper metadata
 
 Usage:
@@ -379,11 +378,10 @@ def main():
     print(f"  Successfully downloaded : {downloaded_count}")
     print(f"  Unresolved / Paywalled  : {failed_count}")
 
-    # 4. Optional Extraction & PageIndex Hook
+    # 4. Optional Extraction
     if newly_saved_pdfs and not args.skip_extract:
-        print(f"\nPhase 3: Extracting text & syncing PageIndex for {len(newly_saved_pdfs)} new PDFs ({min(args.workers, 12)} workers)...")
+        print(f"\nPhase 3: Extracting text for {len(newly_saved_pdfs)} new PDFs ({min(args.workers, 12)} workers)...")
         from pdf_extractor import ResearchPaperExtractor
-        from pageindex_ingest_hook import hook_pageindex_index
 
         extractor = ResearchPaperExtractor()
         extracted_ok = 0
@@ -393,7 +391,6 @@ def main():
             try:
                 text = extractor._extract_raw_text(pdf_path, text_path=md_path, force=True)
                 if text and len(text.strip()) > 100:
-                    hook_pageindex_index(pdf_path, md_path)
                     return True
             except Exception as e:
                 print(f"  Warning: extraction failed for {slug}: {e}")
@@ -407,7 +404,7 @@ def main():
                 if i % 20 == 0 or i == len(newly_saved_pdfs):
                     print(f"  Processed {i}/{len(newly_saved_pdfs)} papers...")
 
-        print(f"Successfully processed and synced {extracted_ok}/{len(newly_saved_pdfs)} new papers!")
+        print(f"Successfully extracted {extracted_ok}/{len(newly_saved_pdfs)} new papers!")
 
     # 5. Final SQLite Index Refresh
     if downloaded_count > 0:

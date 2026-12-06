@@ -581,9 +581,3 @@ class TestSourceDocumentEnvelopeValidation:
             paper_type="correction_notice",
         )
         assert result == {"valid": True, "missing_sections": []}
-
-    def test_linter_accepts_correction_summary_as_abstract_variant(self):
-        from lint_wiki import validate_source_page
-
-        content = self._valid_source(paper_type="correction_notice")
-        assert validate_source_page(content) == []

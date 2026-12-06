@@ -259,8 +259,6 @@ def test_auto_ingest_makes_downloaded_pdf_searchable_in_local_rag(tmp_path, monk
         pdf_folder=pdf_dir,
         output_folder=wiki_sources,
         text_folder=raw_papers,
-        skip_summary=True,
-        skip_pageindex=True,
     )
     assert ingest_result["status"] == "ok"
     assert ingest_result["pdfs"] == 1

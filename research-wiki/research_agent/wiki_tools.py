@@ -9,12 +9,11 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 ANTIGRAVITY_ROOT = Path(
-    os.environ.get("ANTIGRAVITY_ROOT", Path.home() / "Desktop" / "antigravity")
+    os.environ.get("ANTIGRAVITY_ROOT", Path(__file__).resolve().parents[2])
 )
 WIKI_DIR = ANTIGRAVITY_ROOT / "research-wiki" / "wiki"
 
@@ -23,7 +22,6 @@ if str(ANTIGRAVITY_ROOT / "research-wiki") not in sys.path:
 
 _SEARCH = None
 _CITATION_GRAPH = None
-_WIKILINK_RE = re.compile(r"\[\[([^\]|#]+?)(?:[#|][^\]]*)?\]\]")
 
 
 def _engine():
@@ -116,21 +114,6 @@ def read_lines(path: str, start: int, end: int) -> str:
     return "\n".join(lines[start - 1 : end])
 
 
-def extract_links(text: str) -> list[str]:
-    seen, links = set(), []
-    for match in _WIKILINK_RE.finditer(text):
-        name = match.group(1).strip()
-        if name and name.lower() not in seen:
-            seen.add(name.lower())
-            links.append(name)
-    return links
-
-
-def related_pages(page_path: str) -> list[str]:
-    text = _safe_path(page_path).read_text(encoding="utf-8", errors="replace")
-    return extract_links(text)
-
-
 def wiki_stats() -> dict:
     counts = {}
     for folder in ("sources", "entities", "concepts", "synthesis"):
@@ -210,68 +193,4 @@ def citation_chain(paper_a: str, paper_b: str, max_depth: int = 3) -> list:
                 visited.add(neighbor)
                 queue.append((neighbor, path + [neighbor]))
     return {"path": None, "error": f"No path within depth {max_depth}"}
-
-
-TOOLS = {
-    "wiki_search": {
-        "fn": wiki_search,
-        "description": (
-            "Search the wiki corpus. Args: query (required), top_k=8, "
-            "mode=summary|hybrid|evidence, doc_type=paper|entity|concept|synthesis. "
-            "Returns ranked hits with path, section, line range and snippet."
-        ),
-    },
-    "read_page": {
-        "fn": read_page,
-        "description": "Read a wiki page by relative path, up to 6000 chars. Args: path.",
-    },
-    "read_lines": {
-        "fn": read_lines,
-        "description": "Read exact evidence lines from a hit. Args: path, start, end.",
-    },
-    "related_pages": {
-        "fn": related_pages,
-        "description": "List [[wikilinks]] reachable from a page. Args: path.",
-    },
-    "wiki_stats": {
-        "fn": wiki_stats,
-        "description": "Corpus page counts. Args: none.",
-    },
-    "papers_i_cite": {
-        "fn": papers_i_cite,
-        "description": (
-            "List papers this paper cites (outgoing citations). "
-            "Args: paper (stem name, e.g. 'zhang_2014_cloning_seed_dormancy'). "
-            "Returns list of {target, confidence}."
-        ),
-    },
-    "papers_citing": {
-        "fn": papers_citing,
-        "description": (
-            "List papers that cite this paper (incoming citations). "
-            "Args: paper (stem name). Returns list of {source, confidence}."
-        ),
-    },
-    "related_papers": {
-        "fn": related_papers,
-        "description": (
-            "Find papers sharing citations with this one (Jaccard similarity). "
-            "Args: paper (stem name), max=6. Returns list of {paper, shared_citations, jaccard}."
-        ),
-    },
-    "citation_chain": {
-        "fn": citation_chain,
-        "description": (
-            "Find shortest citation path between two papers. "
-            "Args: paper_a, paper_b, max_depth=3. Returns {path: [stems...], length}."
-        ),
-    },
-}
-
-
-def dispatch(name: str, args: dict | None):
-    tool = TOOLS.get(name)
-    if tool is None:
-        raise ValueError(f"unknown tool: {name}; available: {sorted(TOOLS)}")
-    return tool["fn"](**(args or {}))
 

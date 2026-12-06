@@ -26,7 +26,6 @@ from network_failures import DiscoveryError, NetworkUnavailable
 if __package__:
     from . import enricher
     from . import parser as paper_parser
-    from . import generate_seeds
     from . import config
     from . import title_ranker
     from . import wiki_bridge
@@ -34,7 +33,6 @@ if __package__:
 else:
     import enricher
     import parser as paper_parser
-    import generate_seeds
     import config
     import title_ranker
     import wiki_bridge
@@ -256,8 +254,6 @@ def _run_ingest_existing_entries(
     report_dir,
     source_label="",
     workers=7,
-    skip_summary=False,
-    skip_pageindex=False,
 ):
     pdf_paths, missing_entries = _match_entries_for_ingest(
         entries, manifest_paths, [pdf_folder, config.SHARED_PDF_DIR]
@@ -274,8 +270,6 @@ def _run_ingest_existing_entries(
         pdf_paths,
         pdf_folder=_pdf_folder_for(pdf_paths, pdf_folder),
         workers=workers,
-        skip_summary=skip_summary,
-        skip_pageindex=skip_pageindex,
     )
 
 
@@ -318,16 +312,12 @@ def _run_ingest_command(args):
         return wiki_bridge.ingest_pdfs(
             pdf_folder=pdf_folder,
             workers=args.workers,
-            skip_summary=args.skip_summary,
-            skip_pageindex=args.skip_pageindex,
         )
 
     if len(sources) == 1 and Path(sources[0]).expanduser().is_dir():
         return wiki_bridge.ingest_pdfs(
             pdf_folder=Path(sources[0]).expanduser().resolve(),
             workers=args.workers,
-            skip_summary=args.skip_summary,
-            skip_pageindex=args.skip_pageindex,
         )
 
     if all(Path(source).expanduser().suffix.lower() == ".pdf" for source in sources):
@@ -335,8 +325,6 @@ def _run_ingest_command(args):
             sources,
             pdf_folder=_pdf_folder_for(sources, args.pdf_folder),
             workers=args.workers,
-            skip_summary=args.skip_summary,
-            skip_pageindex=args.skip_pageindex,
         )
 
     if len(sources) != 1:
@@ -361,8 +349,6 @@ def _run_ingest_command(args):
         report_dir=Path(markdown_path).parent,
         source_label=str(sources[0]),
         workers=args.workers,
-        skip_summary=args.skip_summary,
-        skip_pageindex=args.skip_pageindex,
     )
 
 def _consolidate_pdfs(src_dir, dest_dir):
@@ -576,7 +562,7 @@ def _consolidate_pdfs(src_dir, dest_dir):
     }
 
 def main():
-    cli_parser = argparse.ArgumentParser(description="Paper Agent: Automate Bibliography Parsing and Downloading")
+    cli_parser = argparse.ArgumentParser(prog="paper-agent", description="Paper Agent: Automate Bibliography Parsing and Downloading")
     subparsers = cli_parser.add_subparsers(dest="command", help="Available commands")
 
     # Enrich Command
@@ -661,11 +647,6 @@ def main():
         "--ingest-existing", action="store_true",
         help="Skip downloading; match existing local PDFs by DOI/title and ingest them.",
     )
-    scrape_hybrid_parser.add_argument("--synthesize", action="store_true",
-        help="Also run the ASTA literature-synthesis agents "
-             "(comparison table, ScholarQA synthesis). OFF "
-             "by default: these analysis files are not used for discovery or "
-             "download and add significant LLM cost/latency.")
     scrape_hybrid_parser.add_argument("--secondary-abstract-ranking", action="store_true",
         help="Enable secondary ranking of borderline papers using abstracts.")
     scrape_hybrid_parser.add_argument("--no-citations", action="store_true",
@@ -690,37 +671,8 @@ def main():
         help="Parallel workers for enrichment and ranking")
     scrape_inciteful_parser.add_argument("--email", default=config.DEFAULT_EMAIL,
         help="Email for API politeness")
-    scrape_inciteful_parser.add_argument("--relevance-threshold", type=int, default=60,
-        help="Legacy relevance threshold; seed-only results still require review (default: 60)")
-    scrape_inciteful_parser.add_argument("--rank-only", action="store_true",
-        help="Stop after ranking; do not download PDFs.")
-    scrape_inciteful_parser.add_argument("--download-only", action="store_true",
-        help="Retained for compatibility; seed-only results still require review.")
     scrape_inciteful_parser.add_argument("--no-citations", action="store_true",
         help="Disable direct reference fetching (papers seeds cite).")
-
-    # Generate Seeds Command
-    seeds_parser = subparsers.add_parser(
-        "generate-seeds",
-        help="Generate positive_seeds.bib and negative_seeds.bib from pipeline output."
-    )
-    seeds_parser.add_argument("file", help="Path to enriched MD or final download list")
-    seeds_parser.add_argument("--output-dir", default=None,
-        help="Directory for seed files (default: auto-detect based on original .bib location)")
-
-    # ASTA Science Agents Command
-    asta_parser = subparsers.add_parser(
-        "asta",
-        help="Run AllenAI ASTA Science Agents strategies (ScholarQA synthesis, DIGESTables matrix, Task Routing)"
-    )
-    asta_parser.add_argument("query", help="Research query or topic to analyze with ASTA strategies")
-    asta_parser.add_argument("--mode", choices=["scholar_qa", "table_digest", "paper_finder", "auto"], default="auto",
-        help="ASTA agent mode: scholar_qa (synthesis), table_digest (matrix table), paper_finder (discovery), or auto (router)")
-    asta_parser.add_argument(
-        "--output",
-        default=None,
-        help="Optional output markdown file path",
-    )
 
     ingest_parser = subparsers.add_parser(
         "ingest", help="Ingest local PDFs or existing matches for DOI/DOI-list/BibTeX/Markdown into Research Wiki"
@@ -736,14 +688,6 @@ def main():
     ingest_parser.add_argument(
         "--workers", type=int, default=7,
         help="Maximum number of Research Wiki ingestion workers (default: 7)",
-    )
-    ingest_parser.add_argument(
-        "--skip-summary", action="store_true",
-        help="Extract PDFs without generating Research Wiki summaries",
-    )
-    ingest_parser.add_argument(
-        "--skip-pageindex", action="store_true",
-        help="Skip PageIndex tree generation during ingestion",
     )
 
     biblio_search_parser = subparsers.add_parser(
@@ -886,7 +830,6 @@ def main():
                 final_threshold=args.final_threshold,
                 include_citations=not args.no_citations,
                 non_interactive=getattr(args, "yes", False),
-                run_synthesis=getattr(args, "synthesize", False),
                 paper_search_mcp_enabled=(
                     config.PAPER_SEARCH_MCP_DISCOVERY_ENABLED
                     and not args.no_paper_search_mcp
@@ -1061,74 +1004,17 @@ def main():
             print("[!] No papers discovered. Exiting.")
             return
 
-        kept_papers = []
         review_papers = list(ranked_papers)
         review_list = os.path.join(args.output_dir, "inciteful_review.md")
         paper_parser.write_papers_to_markdown(review_papers, review_list)
         print(
-            f"\n[+] Inciteful results require review: {len(review_papers)}; "
-            f"auto-download approved: {len(kept_papers)}"
+            f"\n[+] Inciteful results require review: {len(review_papers)} "
+            "(review-only; nothing is auto-downloaded)."
         )
-
-        final_list = os.path.join(args.output_dir, "inciteful_final_to_download.md")
-        paper_parser.write_papers_to_markdown(kept_papers, final_list)
-        print(f"[+] Final papers for download: {final_list}")
-
-        if args.rank_only:
-            print(f"\n[+] Rank-only run complete. Exiting.")
-            return
-
-        if kept_papers:
-            print(f"\n" + "─" * 80)
-            print(f"PHASE 5: Downloading {len(kept_papers)} Papers")
-            print("─" * 80)
-            download_result = paper_parser.run_download(
-                final_list, args.output_dir, max_workers=args.workers, auto_ingest=False
-            )
-            _require_download_result(download_result)
-            _consolidate_pdfs(args.output_dir, config.SHARED_PDF_DIR)
-            if getattr(args, "download_only", False):
-                print("[*] Download-only selected; Research Wiki ingestion skipped.")
-            else:
-                entries = paper_parser.parse_md_entries(final_list)
-                ingest_code = _ingest_downloaded_entries(
-                    entries, download_result, config.SHARED_PDF_DIR
-                )
-                if ingest_code:
-                    raise SystemExit(ingest_code)
+        print(f"[+] Review list: {review_list}")
 
         print(f"\n[+] Scrape-inciteful pipeline complete!")
         print(f"    Output directory: {args.output_dir}")
-        print(f"    Central shared directory: {config.SHARED_PDF_DIR}")
-
-    elif args.command == "generate-seeds":
-        seeds_source = Path(args.file)
-        if not seeds_source.is_file():
-            print(f"[!] File not found: {seeds_source}")
-            raise SystemExit(2)
-        if seeds_source.suffix.lower() not in {".md", ".markdown"}:
-            print(f"[!] Only Markdown files are supported. Got: {seeds_source.suffix}")
-            raise SystemExit(2)
-        generate_seeds.generate_seeds(args.file, output_dir=args.output_dir)
-
-    elif args.command == "asta":
-        import asta_adapter
-        from genai_client import GeneralComputeError
-
-        mode_val = None if args.mode == "auto" else args.mode
-        try:
-            result = asta_adapter.run_asta_workflow(args.query, mode=mode_val)
-        except (DiscoveryError, GeneralComputeError) as exc:
-            raise SystemExit(f"asta: {exc}") from None
-        print("\n" + "=" * 80)
-        print(" ASTA SCIENCE AGENTS RESULT")
-        print("=" * 80 + "\n")
-        print(result)
-        if args.output:
-            os.makedirs(os.path.dirname(os.path.abspath(args.output)), exist_ok=True)
-            with open(args.output, "w", encoding="utf-8") as f:
-                f.write(result)
-            print(f"\n[+] Saved ASTA output to: {args.output}")
 
     elif args.command == "biblio-search":
         import biblio_adapter

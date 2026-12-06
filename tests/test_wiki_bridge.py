@@ -41,11 +41,10 @@ def test_ingest_pdfs_runs_research_wiki_synchronously(tmp_path, monkeypatch):
     monkeypatch.setattr(wiki_bridge.subprocess, "run", fake_run)
 
     assert wiki_bridge.ingest_pdfs(
-        [pdf], pdf_folder=tmp_path, workers=2, skip_summary=True
+        [pdf], pdf_folder=tmp_path, workers=2
     ) == 0
     assert captured["command"][1].endswith("research-wiki/ingest_parallel.py")
     assert captured["command"][-1] == str(pdf.resolve())
-    assert "--skip-summary" in captured["command"]
     assert captured["cwd"].endswith("research-wiki")
 
 

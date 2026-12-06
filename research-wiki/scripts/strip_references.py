@@ -193,15 +193,6 @@ def _consume_segment(lines, start, entries=0, last=None, banners=None):
     return last, entries, j
 
 
-def _consume(lines, start, entries=0, last=None):
-    """Scan reference-content lines from `start`; return last consumed
-    index or None when fewer than 3 real entries were seen."""
-    last_idx, total_entries, _ = _consume_segment(
-        lines, start, entries=entries, last=last,
-    )
-    return last_idx if total_entries >= 3 else None
-
-
 def _is_unresolved_marker(line: str) -> bool:
     return bool(PAGE_MARKER_RE.match(line)) and "status=unresolved" in line.lower()
 
