@@ -28,7 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pdf_extractor import ResearchPaperExtractor, paper_id_for
+from pdf_extractor import ResearchPaperExtractor, find_pdf_files, paper_id_for
 from pipeline_state import PipelineState, fingerprint_file, pipeline_job_lock
 
 # Bump these to bust the cache after a prompt or extractor change.
@@ -683,7 +683,7 @@ def main(argv: list[str] | None = None) -> int:
         if not pdf_root.exists():
             print(f"ERROR: pdf folder not found: {pdf_root}", file=sys.stderr)
             return 2
-        pdfs = sorted(pdf_root.rglob("*.pdf"))
+        pdfs = find_pdf_files(pdf_root)
         if args.limit > 0:
             pdfs = pdfs[:args.limit]
 

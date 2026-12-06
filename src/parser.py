@@ -3075,10 +3075,13 @@ def _run_download_locked(
             "is installed; bounded API/direct resolvers remain active."
         )
 
+    existing_exact_names = {
+        candidate.name: candidate
+        for candidate in download_dir.iterdir()
+        if candidate.is_file() and candidate.suffix.lower() == ".pdf"
+    }
     existing_by_name = {
-        candidate.name.casefold(): candidate
-        for candidate in download_dir.glob("*.pdf")
-        if candidate.is_file()
+        name.casefold(): candidate for name, candidate in existing_exact_names.items()
     }
     workbook_paths_by_key = {}
     if source_titles_xlsx.exists():
@@ -3167,7 +3170,9 @@ def _run_download_locked(
             entry["_resolved_doi"] = resolved_doi
         filename = _build_pdf_filename(entry)
         final_path = _safe_child_path(download_dir, filename)
-        existing_path = existing_by_name.get(filename.casefold())
+        existing_path = existing_exact_names.get(filename)
+        if existing_path is None:
+            existing_path = existing_by_name.get(filename.casefold())
         if existing_path is None:
             existing_path = workbook_paths_by_key.get(paper_key)
         if existing_path is not None and existing_path.is_file():

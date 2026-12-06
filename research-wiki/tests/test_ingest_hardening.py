@@ -183,6 +183,45 @@ def test_ingest_dry_run_validates_without_constructing_outputs_or_state(tmp_path
     assert not out_dir.exists()
 
 
+def test_ingest_folder_finds_uppercase_pdf_extensions(tmp_path, capsys):
+    (tmp_path / "upper.PDF").write_bytes(b"%PDF fixture")
+    (tmp_path / "lower.pdf").write_bytes(b"%PDF fixture")
+    (tmp_path / "not-a-pdf.PDF").mkdir()
+
+    assert ingest_parallel.main(["--pdf-folder", str(tmp_path), "--dry-run"]) == 0
+    output = capsys.readouterr().out
+    assert "PDFs found     : 2" in output
+    assert "upper.PDF" in output
+    assert "lower.pdf" in output
+    assert "not-a-pdf.PDF" not in output
+
+
+@pytest.mark.parametrize("mode", ["raw", "all"])
+def test_legacy_extractor_finds_uppercase_pdf_extensions(tmp_path, monkeypatch, mode):
+    extractor, pdf_root, _, _, _ = _extractor(tmp_path, monkeypatch)
+    pdf = pdf_root / "upper.PDF"
+    pdf.write_bytes(b"%PDF fixture")
+    seen = []
+
+    if mode == "raw":
+        monkeypatch.setattr(
+            extractor, "_extract_raw_text",
+            lambda path, *args, **kwargs: seen.append(path) or "fixture",
+        )
+        extractor.extract_all_raw(max_workers=1)
+    else:
+        monkeypatch.setattr(extractor, "_validate_runtime_config", lambda: None)
+        monkeypatch.setattr(extractor, "rename_pdf_if_needed", lambda path: path)
+        monkeypatch.setattr(extractor.logger, "print_run_summary", lambda: None)
+        monkeypatch.setattr(
+            extractor, "process_single_pdf",
+            lambda path, *args, **kwargs: seen.append(path) or {"extraction_method": "fixture"},
+        )
+        extractor._process_all_pdfs_unlocked(skip_summary=True)
+
+    assert seen == [pdf]
+
+
 def test_fingerprint_map_hashes_more_than_lru_capacity_once_per_pdf(tmp_path):
     import pipeline_state
     pdfs = []

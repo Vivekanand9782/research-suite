@@ -955,6 +955,14 @@ def paper_id_for(pdf_path: str | Path, pdf_root: str | Path) -> str:
     return f"{stem}--{digest}"
 
 
+def find_pdf_files(pdf_root: Path) -> list[Path]:
+    """Find PDF files recursively, regardless of extension case."""
+    return sorted(
+        path for path in pdf_root.rglob("*")
+        if path.is_file() and path.suffix.lower() == ".pdf"
+    )
+
+
 class ResearchPaperExtractor:
     def __init__(self, pdf_folder: str = "../data", output_folder: str = "wiki/sources", text_folder: str = "raw/papers"):
         self.base_dir = Path(__file__).parent
@@ -3090,8 +3098,7 @@ class ResearchPaperExtractor:
         # typos in config.AI_MODEL / FILTER_MODEL early so a silent fallback
         # doesn't leave the wiki running on the wrong backend.
         self._validate_runtime_config()
-        # Use rglob to recursively find PDFs in subfolders
-        pdf_files = list(self.pdf_folder.rglob("*.pdf"))
+        pdf_files = find_pdf_files(self.pdf_folder)
         print(f"🚀 Found {len(pdf_files)} PDF files to process\n")
 
         all_data = []
@@ -3154,7 +3161,7 @@ class ResearchPaperExtractor:
         max_workers
             Number of PDFs extracted concurrently.
         """
-        pdf_files = list(self.pdf_folder.rglob("*.pdf"))
+        pdf_files = find_pdf_files(self.pdf_folder)
         print(f"🚀 Phase 1: Extracting raw markdown from {len(pdf_files)} PDFs "
               f"(workers={max_workers})\n")
 

@@ -197,6 +197,13 @@ def _ingest_downloaded_entries(entries, download_result, pdf_folder=None):
     return result
 
 
+def _ingest_biblio_pdf(path, pdf_folder):
+    result = wiki_bridge.ingest_pdfs([path], pdf_folder=pdf_folder)
+    if result:
+        print(f"[!] Research Wiki ingestion failed with exit code {result}; PDF remains saved.")
+        raise SystemExit(result)
+
+
 def _report_missing_full_text(missing_entries, report_dir, source_label=""):
     if not missing_entries:
         return
@@ -485,8 +492,8 @@ def _consolidate_pdfs(src_dir, dest_dir):
         duplicate_count = 0
         path_updates = {}
         published = []
-        for source_path in sorted(source_dir.glob("*.pdf")):
-            if not source_path.is_file():
+        for source_path in sorted(source_dir.iterdir()):
+            if not source_path.is_file() or source_path.suffix.lower() != ".pdf":
                 continue
             source_hash = _hash(source_path)
             desired_path = destination_dir / source_path.name
@@ -595,11 +602,12 @@ def main():
         "--email", default=config.DEFAULT_EMAIL,
         help="Email for metadata resolver API politeness",
     )
-    download_parser.add_argument(
+    download_mode = download_parser.add_mutually_exclusive_group()
+    download_mode.add_argument(
         "--download-only", action="store_true",
         help="Save PDFs without ingesting them into Research Wiki",
     )
-    download_parser.add_argument(
+    download_mode.add_argument(
         "--ingest-existing", action="store_true",
         help="Match already-present local PDFs by DOI or title and ingest them without downloading",
     )
@@ -644,11 +652,12 @@ def main():
         help="Email for API politeness")
     scrape_hybrid_parser.add_argument("--rank-only", action="store_true",
         help="Stop after ranking; do not download PDFs.")
-    scrape_hybrid_parser.add_argument(
+    hybrid_download_mode = scrape_hybrid_parser.add_mutually_exclusive_group()
+    hybrid_download_mode.add_argument(
         "--download-only", action="store_true",
         help="Download approved PDFs but skip Research Wiki ingestion.",
     )
-    scrape_hybrid_parser.add_argument(
+    hybrid_download_mode.add_argument(
         "--ingest-existing", action="store_true",
         help="Skip downloading; match existing local PDFs by DOI/title and ingest them.",
     )
@@ -670,7 +679,7 @@ def main():
 
     # Scrape-Inciteful Command (SEED PAPER DISCOVERY)
     scrape_inciteful_parser = subparsers.add_parser("scrape-inciteful",
-        help="Inciteful-based discovery: seed papers -> Inciteful expansion (50 per seed) -> dedup -> AI ranking -> PDFs")
+        help="Inciteful citation-graph discovery and ranked review (no automatic PDF download)")
     scrape_inciteful_parser.add_argument("seeds",
         help="Path to a .bib file containing seed paper entries with doi and title fields")
     scrape_inciteful_parser.add_argument("--output-dir", default="pipeline_output/inciteful_discovery",
@@ -682,11 +691,11 @@ def main():
     scrape_inciteful_parser.add_argument("--email", default=config.DEFAULT_EMAIL,
         help="Email for API politeness")
     scrape_inciteful_parser.add_argument("--relevance-threshold", type=int, default=60,
-        help="Title relevance threshold (0-100) for downloading PDFs (default: 60)")
+        help="Legacy relevance threshold; seed-only results still require review (default: 60)")
     scrape_inciteful_parser.add_argument("--rank-only", action="store_true",
         help="Stop after ranking; do not download PDFs.")
     scrape_inciteful_parser.add_argument("--download-only", action="store_true",
-        help="Download approved PDFs without Research Wiki ingestion.")
+        help="Retained for compatibility; seed-only results still require review.")
     scrape_inciteful_parser.add_argument("--no-citations", action="store_true",
         help="Disable direct reference fetching (papers seeds cite).")
 
@@ -1011,18 +1020,16 @@ def main():
         import inciteful_discovery
         from enricher import load_bib_entries
 
-        os.makedirs(args.output_dir, exist_ok=True)
-
         seeds_input = args.seeds
 
         if not os.path.exists(seeds_input):
             print(f"[!] File not found: {seeds_input}")
-            return
+            raise SystemExit(2)
 
         file_ext = Path(seeds_input).suffix.lower()
         if file_ext != ".bib":
             print(f"[!] Only .bib files are supported. Got: {file_ext}")
-            return
+            raise SystemExit(2)
 
         seed_papers = []
         for entry in load_bib_entries(seeds_input):
@@ -1034,8 +1041,9 @@ def main():
 
         if not seed_papers:
             print("[!] No seed papers with DOIs found in the .bib file. Exiting.")
-            return
+            raise SystemExit(2)
 
+        os.makedirs(args.output_dir, exist_ok=True)
         print(f"\n[+] Loaded {len(seed_papers)} seed papers")
 
         discovery = inciteful_discovery.IncitefulDiscovery(
@@ -1094,6 +1102,13 @@ def main():
         print(f"    Central shared directory: {config.SHARED_PDF_DIR}")
 
     elif args.command == "generate-seeds":
+        seeds_source = Path(args.file)
+        if not seeds_source.is_file():
+            print(f"[!] File not found: {seeds_source}")
+            raise SystemExit(2)
+        if seeds_source.suffix.lower() not in {".md", ".markdown"}:
+            print(f"[!] Only Markdown files are supported. Got: {seeds_source.suffix}")
+            raise SystemExit(2)
         generate_seeds.generate_seeds(args.file, output_dir=args.output_dir)
 
     elif args.command == "asta":
@@ -1178,7 +1193,7 @@ def main():
                 if path:
                     print(f"[+] Saved book to: {path}")
                     if not args.download_only and Path(path).suffix.lower() == ".pdf":
-                        wiki_bridge.ingest_pdfs([path], pdf_folder=output_dir)
+                        _ingest_biblio_pdf(path, output_dir)
                     return
                 print(f"[!] LibGen download failed: {error}")
             if skip_annas or not annas_adapter.annas_available():
@@ -1196,7 +1211,7 @@ def main():
             if path:
                 print(f"[+] Saved book to: {path}")
                 if not args.download_only and Path(path).suffix.lower() == ".pdf":
-                    wiki_bridge.ingest_pdfs([path], pdf_folder=output_dir)
+                    _ingest_biblio_pdf(path, output_dir)
             else:
                 print(f"[!] Anna's download failed: {error}")
                 raise SystemExit(1)
@@ -1211,9 +1226,8 @@ def main():
             if success:
                 print(f"[+] Saved paper to: {output_path} (via {source})")
                 if not args.download_only:
-                    wiki_bridge.ingest_pdfs(
-                        [output_path],
-                        pdf_folder=os.path.dirname(os.path.abspath(output_path)),
+                    _ingest_biblio_pdf(
+                        output_path, os.path.dirname(os.path.abspath(output_path))
                     )
             else:
                 lookup = args.identifier
@@ -1229,9 +1243,8 @@ def main():
                 if success:
                     print(f"[+] Saved paper to: {output_path} (via {source})")
                     if not args.download_only:
-                        wiki_bridge.ingest_pdfs(
-                            [output_path],
-                            pdf_folder=os.path.dirname(os.path.abspath(output_path)),
+                        _ingest_biblio_pdf(
+                            output_path, os.path.dirname(os.path.abspath(output_path))
                         )
                 else:
                     print(f"[!] Paper download failed: {source}")
