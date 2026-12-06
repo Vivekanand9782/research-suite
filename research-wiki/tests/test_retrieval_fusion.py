@@ -84,6 +84,7 @@ def _keys(hits):
 # 1. Monotonicity in top_k
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_retrieve_is_monotonic_in_top_k(tmp_path):
     """A smaller top_k must return a strict prefix of a larger top_k."""
     engine = _engine_for(tmp_path)
@@ -114,6 +115,7 @@ def test_candidate_pools_do_not_depend_on_top_k(tmp_path):
 # 2. Rank-based fusion keeps both channels commensurate
 # --------------------------------------------------------------------------- #
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_fused_scores_are_rank_derived_not_raw_channel_scores(tmp_path):
     """Every fused score must be a bounded RRF value, not a native channel score."""
     rag_engine = pytest.importorskip("rag_engine")
@@ -133,6 +135,7 @@ def test_fused_scores_are_rank_derived_not_raw_channel_scores(tmp_path):
         assert "rrf_score" in h, "fused candidates should carry their raw RRF mass"
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_raw_fulltext_channel_is_not_starved(tmp_path):
     """The raw full-text passage channel must survive fusion.
 

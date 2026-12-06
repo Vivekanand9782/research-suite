@@ -37,6 +37,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
 import config  # noqa: F401 -- ensures env is loaded with override=True
+from research_retrieval import UnsupportedSQLiteVersion, require_passage_sqlite
 
 WIKI_DIR = ROOT / "wiki"
 
@@ -262,6 +263,13 @@ Examples:
                        help="Disable LLM auto-repair in Step 4 (report only)")
 
     args = parser.parse_args()
+
+    if not args.skip_reconcile:
+        try:
+            require_passage_sqlite()
+        except UnsupportedSQLiteVersion as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
 
     # If --pages is explicitly set, disable auto-discover unless --entity is also set
     if args.pages is not None and not args.entity:

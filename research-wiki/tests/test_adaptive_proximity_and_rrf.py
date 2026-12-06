@@ -43,6 +43,7 @@ class TestAdaptiveProximityAndRRF:
         tokens = ["cas9", "nonexistent1", "wheat", "nonexistent2"]
         assert RAGEngine._phrase_or_proximity(text.lower(), tokens, window=300) is True
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_multi_clause_decomposition(self):
         """Verify comparative and compound queries decompose into independent clauses."""
         engine = RAGEngine()
@@ -57,6 +58,7 @@ class TestAdaptiveProximityAndRRF:
         prep_clauses = [label for label, _ in engine._decompose_and_expand_clauses("TaMFT in seed dormancy across wheat")]
         assert len(prep_clauses) >= 2
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_reciprocal_rank_fusion_scoring(self, tmp_path):
         """Verify RRF fused ranking gives highest weight to candidates appearing high in multiple clauses."""
         wiki = tmp_path / "wiki"
