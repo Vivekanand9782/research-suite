@@ -7,6 +7,7 @@ import ssl
 import threading
 from threading import Lock
 import config
+from network_failures import NetworkUnavailable, is_connection_failure
 
 try:
     import requests
@@ -177,7 +178,7 @@ class SemanticScholarKeyManager:
                 self._circuit_until, time.monotonic() + self._circuit_cooldown
             )
 
-    def make_request(self, url, max_retries=5):
+    def make_request(self, url, max_retries=5, *, raise_on_connection_failure=False):
         """
         Robust request wrapper with dead-key detection and connection pooling.
 
@@ -255,6 +256,12 @@ class SemanticScholarKeyManager:
                     time.sleep(wait_time)
 
             except Exception as e:
+                if is_connection_failure(e):
+                    if raise_on_connection_failure:
+                        raise NetworkUnavailable(
+                            "Could not connect to Semantic Scholar; check your network, DNS, or proxy settings."
+                        ) from e
+                    return None
                 wait_time = (2 ** attempt) + jitter
                 print(f"  [!] Network error ({type(e).__name__}). Retrying in {wait_time:.1f}s...")
                 time.sleep(wait_time)
@@ -345,7 +352,7 @@ def search_paper_by_title(title, authors=""):
     return None
 
 
-def search_papers(query: str, max_results: int = 20) -> list:
+def search_papers(query: str, max_results: int = 20, *, require_connection=False) -> list:
     """
     Keyword search on research papers. Queries both TinyFish Free Search API
     (fast, 0 credits) and Semantic Scholar, then merges results.
@@ -398,7 +405,10 @@ def search_papers(query: str, max_results: int = 20) -> list:
 
         # If TinyFish already returned results, avoid long S2 backoff loops.
         s2_retries = 1 if tf_papers else 5
-        data = s2_manager.make_request(url, max_retries=s2_retries)
+        connection_options = (
+            {"raise_on_connection_failure": True} if require_connection and not tf_papers else {}
+        )
+        data = s2_manager.make_request(url, max_retries=s2_retries, **connection_options)
     if data and 'data' in data:
         for item in data.get('data', []):
             doi = item.get('externalIds', {}).get('DOI', '')

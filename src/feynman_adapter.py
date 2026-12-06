@@ -71,13 +71,10 @@ Instructions:
 - Ground every claim explicitly in the papers provided.
 - Do not fabricate DOIs or authors."""
 
-        try:
-            res = genai_client.models.generate_content(
-                model=self.model, contents=prompt, config=model_config
-            )
-            return res.text.strip()
-        except Exception as e:
-            return f"Error during Feynman literature review analysis: {e}"
+        res = genai_client.models.generate_content(
+            model=self.model, contents=prompt, config=model_config
+        )
+        return res.text.strip()
 
 
 def run_feynman_workflow(query: str, papers: Optional[List[Dict[str, Any]]] = None) -> str:
@@ -85,7 +82,7 @@ def run_feynman_workflow(query: str, papers: Optional[List[Dict[str, Any]]] = No
     if not papers:
         import s2_api
         print("[Feynman Discovery] Searching candidate papers...")
-        papers = s2_api.search_papers(query, max_results=15)
+        papers = s2_api.search_papers(query, max_results=15, require_connection=True)
 
     reviewer = FeynmanLitReviewer()
     return reviewer.analyze_literature(query, papers)

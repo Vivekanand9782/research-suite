@@ -20,6 +20,7 @@ import parser as paper_parser
 import title_ranker
 from checkpoint import CheckpointStore, RankingScoreCache, run_fingerprint
 from genai_client import genai_client, model_config
+from network_failures import NetworkUnavailable
 from paper_utils import normalize_doi, normalize_title
 import config
 from hybrid_precision import (
@@ -203,6 +204,8 @@ Return ONLY the questions, one per line, without numbering."""
 
         try:
             return self._ai(prompt)
+        except NetworkUnavailable:
+            raise
         except Exception as exc:
             logger.warning("Could not generate AI clarifying questions: %s", exc)
             return (
@@ -266,6 +269,8 @@ Rules:
                 )
             except ContractError as exc:
                 errors.append(str(exc))
+            except NetworkUnavailable:
+                raise
             except Exception as exc:
                 errors.append(f"AI invocation failed: {exc}")
                 break
@@ -352,6 +357,8 @@ Rules:
                 return [record["query"] for record in query_records], explanation
             except ContractError as exc:
                 errors.append(str(exc))
+            except NetworkUnavailable:
+                raise
             except Exception as exc:
                 errors.append(f"AI invocation failed: {exc}")
                 break
@@ -2874,6 +2881,8 @@ Return ONLY the research question, nothing else."""
                     if not line.startswith("[") and not line.startswith("<") and not line.startswith("```") and not line.startswith("#"):
                         return line
             return lines[-1] if lines else raw
+        except NetworkUnavailable:
+            raise
         except Exception as exc:
             logger.warning("Could not generate AI research question: %s", exc)
             if user_answers:

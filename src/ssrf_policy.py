@@ -10,14 +10,30 @@ from typing import Any
 from async_utils import (
     _OPERATION_TIMEOUT_SECONDS,
     _bounded_timeout,
+    _download_state,
     _raise_if_cancelled,
     _session_local,
 )
+from network_failures import is_connection_failure
 
 try:
     import requests as req_lib
 except ImportError:
     req_lib = None
+
+if req_lib is not None:
+    class _DownloadSession(req_lib.Session):
+        def send(self, request, **kwargs):
+            failures = getattr(_download_state, "connection_failures", None)
+            try:
+                response = super().send(request, **kwargs)
+            except req_lib.RequestException as exc:
+                if failures is not None and is_connection_failure(exc):
+                    failures.add(urllib.parse.urlsplit(request.url).hostname)
+                raise
+            if failures is not None:
+                _download_state.resolver_responded = True
+            return response
 
 _MAX_REDIRECTS = 5
 
@@ -46,6 +62,9 @@ def _validate_public_url(url: str) -> str:
             type=socket.SOCK_STREAM,
         )
     except OSError as exc:
+        failures = getattr(_download_state, "connection_failures", None)
+        if failures is not None and is_connection_failure(exc):
+            failures.add(hostname)
         raise UnsafeURLError("URL hostname could not be resolved") from exc
     if not addresses:
         raise UnsafeURLError("URL hostname resolved to no addresses")
@@ -163,7 +182,7 @@ def _get_session() -> Any:
     if session is None:
         from requests.adapters import HTTPAdapter
 
-        session = req_lib.Session()
+        session = _DownloadSession()
         session.trust_env = False
         adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16, max_retries=0)
         session.mount("https://", adapter)
