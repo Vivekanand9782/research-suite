@@ -120,7 +120,12 @@ def main():
 
     key_name = None
     if args.keys:
-        provider = llm_config.get_provider({**llm_config.os.environ, **updates})
+        try:
+            provider = llm_config.get_provider(
+                {**llm_config.os.environ, **updates}, require_valid_endpoint=True,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
         key_name = llm_config.get_api_key_names(provider)[0]
         updates[key_name] = args.keys
 
