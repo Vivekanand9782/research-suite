@@ -1128,15 +1128,17 @@ def main():
 
         if not biblio_adapter.biblio_available():
             print("[!] Biblio channel unavailable: set BIBLIO_ENABLED=true and "
-                  "build <workspace>/biblio-mcp (npm install && npm run build).")
-            return
+                  "build <workspace>/biblio-mcp (npm install && npm run build).",
+                  file=sys.stderr)
+            raise SystemExit(1)
         if args.kind == "books" and args.annas:
             import annas_adapter
 
             if not annas_adapter.annas_available():
                 print("[!] Anna's channel unavailable: run with the project "
-                      "venv + system Chrome (and ANNAS_ENABLED=true).")
-                return
+                      "venv + system Chrome (and ANNAS_ENABLED=true).",
+                      file=sys.stderr)
+                raise SystemExit(1)
             print("[*] Searching Anna's Archive via browser "
                   "(DDoS-Guard challenge + render, ~30-90s)...")
             results = annas_adapter.search_annas_books(
@@ -1167,8 +1169,9 @@ def main():
 
         if not biblio_adapter.biblio_available():
             print("[!] Biblio channel unavailable: set BIBLIO_ENABLED=true and "
-                  "build <workspace>/biblio-mcp (npm install && npm run build).")
-            return
+                  "build <workspace>/biblio-mcp (npm install && npm run build).",
+                  file=sys.stderr)
+            raise SystemExit(1)
         if args.book:
             import annas_adapter
 
