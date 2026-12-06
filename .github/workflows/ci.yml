@@ -30,12 +30,30 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install -e . -e "research-wiki[dev]"
           pip install pytest pytest-cov
 
-      - name: Run test suite
+      - name: Run Paper Agent test suite
         env:
           DEFAULT_EMAIL: "ci-test@example.org"
           GENERAL_COMPUTE_BASE_URL: "https://llm.invalid/v1"
           GENERAL_COMPUTE_API_KEYS: "test-ci-key-1,test-ci-key-2"
         run: |
           pytest tests/ -v
+
+      - name: Run shared scripts test suite
+        env:
+          DEFAULT_EMAIL: "ci-test@example.org"
+          GENERAL_COMPUTE_BASE_URL: "https://llm.invalid/v1"
+          GENERAL_COMPUTE_API_KEYS: "test-ci-key-1,test-ci-key-2"
+        run: |
+          pytest scripts/test_audit_cited_sentences.py scripts/test_sync_download_manifest_with_raw.py scripts/test_corpus_label_integrity.py scripts/corpus_identity/tests/ -v
+
+      - name: Run Research Wiki test suite
+        env:
+          DEFAULT_EMAIL: "ci-test@example.org"
+          GENERAL_COMPUTE_BASE_URL: "https://llm.invalid/v1"
+          GENERAL_COMPUTE_API_KEYS: "test-ci-key-1,test-ci-key-2"
+        run: |
+          cd research-wiki
+          python -m pytest tests/ -v

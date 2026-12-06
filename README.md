@@ -1,48 +1,27 @@
 # Paper Agent: Academic Literature Discovery, Ranking & Synthesis Engine
 
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
-[![Tests](https://img.shields.io/badge/tests-391%20passed-success.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-460%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
 [![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
 
 Paper Agent is an autonomous academic literature discovery, ranking, and scientific synthesis platform. It combines multi-channel paper discovery (Semantic Scholar, Inciteful citation graphs, TinyFish, OpenAlex, Crossref, and curated `paper-search-mcp` connectors), AI-powered relevance scoring, AllenAI's **ASTA Science Agents** strategies, and **Feynman Research Skills** into a unified research CLI.
 
-```
-                  ┌──────────────────────┐
-                  │   Keywords / Seeds   │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │ AI Query Generation  │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-         ┌──────────────────────────────────────┐
-         │ TinyFish / S2 / Federated MCP Search │
-         └───────────────────┬──────────────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │    AI Stage 1 Rank   │
-                  └──────────┬───────────┘
-                             │ (Seeds selected)
-                             ▼
-                  ┌──────────────────────┐
-                  │ Inciteful Expansion  │
-                  └──────────┬───────────┘
-                             │
-                             ▼
-                  ┌──────────────────────┐
-                  │    AI Final Rank     │
-                  └──────────┬───────────┘
-                             │
-            ┌────────────────┴────────────────┐
-            ▼                                 ▼
-┌──────────────────────┐          ┌──────────────────────┐
-│  ASTA & Feynman      │          │ PDF Download Cascade │
-│  Synthesis Engine    │          │ & Metadata Renamer   │
-└──────────────────────┘          └──────────────────────┘
+```mermaid
+flowchart TD
+    Q[Research query] --> DISC[Discover and rank]
+    DISC -->|Approved papers| DL[Download PDFs]
+    DISC -->|--rank-only| RANKED[Save ranked list]
+    DL -->|Default| ING[Run Research Wiki ingestion now]
+    DL -->|--download-only| LOCAL[Keep PDFs in local store]
+    DOI[DOI or BibTeX] --> D2[Download PDFs]
+    D2 --> ING
+    DOI --> MATCH[Match already-downloaded PDFs]
+    PDF[Independent PDF or folder] --> ING
+    MATCH --> ING
+    ING --> WIKI[Research Wiki sources and entity graph]
+    WIKI --> RAG[Local RAG search and evidence]
+    DISC --> SYN[Optional ASTA and Feynman synthesis]
 ```
 
 ---
@@ -59,9 +38,9 @@ cd paper-downloader
 python3 -m venv venv
 source venv/bin/activate
 
-# Install package and dependencies
+# Install both packages from this repository in the same environment
 pip install -r requirements.txt
-pip install -e .
+pip install -e . -e research-wiki
 ```
 
 ### 2. Configuration
@@ -89,11 +68,12 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 
 | Command | Subcommand / Syntax | Primary Function |
 | :--- | :--- | :--- |
-| **Hybrid Discovery** | `python3 src/main.py scrape-hybrid "keywords"` | Federated Stage 1 discovery + Inciteful expansion + ASTA/Feynman synthesis + PDF download |
+| **Hybrid Discovery** | `paper-agent scrape-hybrid "keywords"` | Discover, rank, download approved PDFs, then ingest available papers into Research Wiki by default |
 | **ASTA Science Agents** | `python3 src/main.py asta "query" [--mode MODE]` | ASTA ScholarQA synthesis, DIGESTables comparative table, or intent routing |
 | **Feynman Skills** | `python3 src/main.py feynman "query"` | Feynman 3-agent literature review (consensus, contradictions, PI mapping, open questions) |
 | **Seed Discovery** | `python3 src/main.py scrape-inciteful seeds.bib` | Citation-graph expansion from a list of known seed DOIs |
-| **PDF Download** | `python3 src/main.py download enriched.md` | Cascade PDF downloader with safe deterministic `author_year_title_hash.pdf` filenames |
+| **PDF Download** | `paper-agent download DOI_OR_BIB_OR_MD [--download-only]` | Download from one DOI, a BibTeX file, or enriched Markdown; ingestion follows by default |
+| **PDF Ingestion** | `paper-agent ingest [PDF_DIR_OR_FILES_OR_DOI_OR_BIB]` | Ingest independent PDFs, scan the shared PDF folder, or ingest local PDFs matched from the download manifest |
 | **Enrichment** | `python3 src/main.py enrich refs.bib -o enriched.md` | Resolves abstracts, DOIs, PMIDs, and authors via OpenAlex/CrossRef/S2 |
 | **Recommendations** | `python3 src/main.py recommend enriched.md` | Fetches related paper recommendations from S2 & Inciteful |
 | **Filter** | `python3 src/main.py filter orig.md recs.md out.md` | Two-pass self-calibrating threshold filter against positive/negative seeds |
@@ -122,6 +102,7 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 7. **Pre-Download Invariant**: Recomputes scope evidence against the trusted run contract and verifies ranking status, score/threshold consistency, policy version, and exclusions before writing or downloading the auto-download list.
 8. **Optional Synthesis**: `--synthesize` runs ASTA comparative-table/ScholarQA and Feynman analysis only on auto-download papers; synthesis is off by default.
 9. **PDF Downloads & Deterministic Naming**: The relevance-agnostic downloader receives only invariant-approved records, writes traversal-safe deterministic filenames, and mirrors successful PDFs into `data/`.
+10. **Direct Local RAG Ingestion**: After downloads, available PDFs go straight to Research Wiki. Use `--download-only` to stop after saving PDFs.
 
 #### Options:
 * `--output-dir DIR`: Output directory (default: `pipeline_output/hybrid_discovery`).
@@ -210,10 +191,10 @@ python3 src/main.py scrape-inciteful /path/to/seeds.bib [OPTIONS]
 
 ### 5. `download` — Cascading PDF Downloader & Auto-Renamer
 
-Downloads full-text PDFs from any enriched Markdown list or paper file using a multi-tier resolution cascade.
+Downloads full-text PDFs from one DOI, a BibTeX bibliography, or an enriched Markdown list using a multi-tier resolution cascade.
 
 ```bash
-python3 src/main.py download <markdown_or_bib_file> [--output-dir DIR]
+paper-agent download <DOI|references.bib|enriched.md> [--download-only] [--output-dir DIR]
 ```
 
 #### Features:
@@ -223,10 +204,40 @@ python3 src/main.py download <markdown_or_bib_file> [--output-dir DIR]
 * **Bounded Retry State**: Recently unavailable records are skipped for 30 days by default, while legacy `failed` records are retried once under the new classification.
 * **Safe Deterministic Metadata Filenames**: Builds portable, traversal-safe `author_year_title_hash.pdf` names from the input author, year, title, and DOI/normalized-title identity. Collision handling is content-aware; the download command does not invoke `pdf_renamer.py` as a post-download step.
 * **Central Mirroring**: Automatically consolidates downloaded PDFs into the configured workspace master database.
+* **Synchronous Wiki Handoff**: Available downloaded PDFs go directly to Research Wiki after acquisition. Use `--download-only` to save PDFs without ingestion.
+
+### 6. Research Wiki & Local RAG
+
+`scrape-hybrid` downloads approved papers and ingests available PDFs by default. Ingestion runs before the command exits.
+
+```bash
+# Topic query: download, then ingest by default
+paper-agent scrape-hybrid "wheat preharvest sprouting"
+
+# Topic query: save PDFs and stop before ingestion
+paper-agent scrape-hybrid "wheat preharvest sprouting" --download-only
+
+# Download from DOI or BibTeX, then ingest by default
+paper-agent download DOI
+paper-agent download references.bib
+
+# Save PDFs without ingesting them
+paper-agent download DOI --download-only
+paper-agent download references.bib --download-only
+
+# Ingest local independent PDFs or scan a folder
+paper-agent ingest /path/to/papers
+paper-agent ingest /path/to/paper.pdf
+
+# Ingest PDFs already downloaded by Paper Agent, matched through its manifest
+paper-agent ingest references.bib
+```
+
+Use `paper-agent download DOI_OR_BIB --download-only` to save PDFs without ingestion. Use `paper-agent ingest DOI_OR_BIB` to ingest only matching PDFs already in the shared store. DOI/BibTeX input alone has no full text; if no matching PDF exists, the command reports that and asks for a download or PDF path.
 
 ---
 
-### 6. Utility Commands
+### 7. Utility Commands
 
 #### `enrich` — Metadata Enrichment
 Resolves missing abstracts, DOIs, PMIDs, and author lists across OpenAlex, Europe PMC, and CrossRef.

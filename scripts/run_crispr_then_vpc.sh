@@ -7,9 +7,15 @@
 set -o pipefail
 
 ROOT="${ANTIGRAVITY_ROOT:-/Users/vivekanandsirohi/Desktop/antigravity}"
-CRISPR_SCRIPT="$ROOT/paper_agent/scripts/run_crispr_wheat_searches.sh"
-VPC_SCRIPT="$ROOT/paper_agent/scripts/run_vpc_searches.sh"
-STATUS_FILE="${STATUS_FILE:-$ROOT/paper_agent/pipeline_output/sequential_batch_status.txt}"
+PAPER_AGENT_ROOT="$ROOT"
+if [[ -f "$ROOT/paper-downloader/scripts/run_crispr_wheat_searches.sh" ]]; then
+  PAPER_AGENT_ROOT="$ROOT/paper-downloader"
+elif [[ -f "$ROOT/paper_agent/scripts/run_crispr_wheat_searches.sh" ]]; then
+  PAPER_AGENT_ROOT="$ROOT/paper_agent"
+fi
+CRISPR_SCRIPT="$PAPER_AGENT_ROOT/scripts/run_crispr_wheat_searches.sh"
+VPC_SCRIPT="$PAPER_AGENT_ROOT/scripts/run_vpc_searches.sh"
+STATUS_FILE="${STATUS_FILE:-$PAPER_AGENT_ROOT/pipeline_output/sequential_batch_status.txt}"
 child_pid=""
 
 write_status() {

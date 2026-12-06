@@ -2,7 +2,8 @@
 
 Safe to re-run: manifest state skips downloaded papers and current-policy
 unavailable records honor the normal TTL. Set RETRY_UNAVAILABLE=1 explicitly
-to bypass that TTL for one maintenance pass.
+to bypass that TTL for one maintenance pass. Set DOWNLOAD_ONLY=1 to save PDFs
+without sending them to Research Wiki.
 """
 
 import os
@@ -129,6 +130,7 @@ def main():
     sys.path.insert(0, str(ROOT / "src"))
     import config  # noqa: WPS433
     import parser as paper_parser  # noqa: WPS433
+    import wiki_bridge  # noqa: WPS433
     from hybrid_precision import load_approved_hybrid_decisions  # noqa: WPS433
 
     pdf_dir = Path(
@@ -138,6 +140,9 @@ def main():
     workers = _worker_count()
     totals = {"downloaded": 0, "unavailable": 0, "errors": 0}
     completed = []
+    ingest_entries = []
+    manifest_paths = [pdf_dir / "download_manifest.json"]
+    download_only = os.environ.get("DOWNLOAD_ONLY", "0") == "1"
     interrupted = False
     failed = False
     eligible_lists = 0
@@ -189,7 +194,7 @@ def main():
         result = None
         try:
             result = paper_parser.run_download(
-                str(list_path), str(pdf_dir), max_workers=workers
+                str(list_path), str(pdf_dir), max_workers=workers, auto_ingest=False
             )
         except KeyboardInterrupt as exc:
             interrupted = True
@@ -217,6 +222,10 @@ def main():
             stop.set()
             heartbeat.join(timeout=2)
 
+        if isinstance(result, dict):
+            ingest_entries.extend(approved)
+            if result.get("manifest"):
+                manifest_paths.append(result["manifest"])
         if interrupted:
             break
         values = _result_summary(result)
@@ -236,6 +245,34 @@ def main():
         )
         if values["status"] not in {"complete", "partial"} or values["errors"] > 0:
             failed = True
+
+    if ingest_entries and not download_only:
+        try:
+            pdf_paths = wiki_bridge.downloaded_pdf_paths(
+                ingest_entries, manifest_paths
+            )
+            if pdf_paths:
+                paper_parser._safe_print(
+                    f"[*] Ingesting {len(pdf_paths)} downloaded PDF(s) into Research Wiki..."
+                )
+                if wiki_bridge.ingest_pdfs(pdf_paths, pdf_folder=pdf_dir):
+                    failed = True
+                    paper_parser._safe_print(
+                        "[!] Research Wiki ingestion failed; downloaded PDFs remain saved."
+                    )
+            else:
+                paper_parser._safe_print(
+                    "[*] No accessible local PDFs to ingest into Research Wiki."
+                )
+        except Exception as exc:
+            failed = True
+            paper_parser._safe_print(
+                f"[!] Research Wiki ingestion failed: {type(exc).__name__}: {exc}"
+            )
+    elif download_only:
+        paper_parser._safe_print(
+            "[*] Download-only selected; Research Wiki ingestion skipped."
+        )
 
     if not interrupted and eligible_lists == 0:
         failed = True

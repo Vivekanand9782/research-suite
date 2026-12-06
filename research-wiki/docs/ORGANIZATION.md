@@ -55,14 +55,14 @@ is authoritative). Use this to know what is safe to touch.
 | `research_agent/` | grounded QA agent with citation-tracing tools |
 | `benchmarks/` | A/B harness (`run_two_stage.py`, `score.py`) + dated reports |
 | `docs/` | ingestion wiring + this map |
-| `.understand-anything/intermediate/` | live run state (`ingest_watch.*`) + JSONL logs |
+| `.understand-anything/intermediate/` | ingestion fingerprint state + JSONL logs |
 | `.attic/` | reversible archive of pruned stale files (see `.attic/README.md`) |
 | `.quarantine/` | quarantined bad-data records (e.g. wrong-PDF downloads) |
 
 ## Do-not-touch (Rule #11 + live state)
 
 `.git/`, `.backup/`, `.codegraph/`, `.venv/`, `.vscode/`, `.obsidian/`,
-`.commandcode/`; the live `ingest_watch.*` daemon files; `research-wiki.code-workspace`
+`.commandcode/`; the live ingestion fingerprint state; `research-wiki.code-workspace`
 and `.clinerules` (editor/agent config).
 
 ## Cleanup performed 2026-08-13

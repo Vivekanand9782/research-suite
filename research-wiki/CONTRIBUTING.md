@@ -10,7 +10,7 @@ This repository represents a personal engineering portfolio and research platfor
 - **Sub-millisecond Local RAG**: SQLite FTS5 BM25 raw passage retrieval over academic literature with section-aware Maximal Marginal Relevance (MMR).
 - **Multi-Hop Citation Agent**: Navigates paper citation networks (`papers_citing`, `related_papers`, `citation_chain`).
 - **Autonomous Knowledge Graph**: Ingests scientific literature and generates Obsidian-compatible markdown vaults with bidirectional `[[wikilinks]]`.
-- **Rigorous Verification**: All 441 regression unit tests run offline in ~30 seconds.
+- **Rigorous Verification**: Research Wiki's offline regression suite runs from `research-wiki/`.
 
 ---
 
@@ -20,8 +20,8 @@ For recruiters, reviewers, or interviewers wishing to evaluate the test suite an
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/Vivekanand9782/research-wiki.git
-   cd research-wiki
+   git clone https://github.com/Vivekanand9782/paper-downloader.git
+   cd paper-downloader/research-wiki
    ```
 
 2. **Set up virtual environment & dependencies**:

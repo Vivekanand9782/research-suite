@@ -7,7 +7,8 @@
 #   3. After all discovery jobs finish, download PDFs serially by theme. Each
 #      downloader still uses DOWNLOAD_WORKERS internally, but separate downloader
 #      processes never race in the shared PDF directory.
-#   4. Never invoke ASTA, Feynman, or an ingestion command.
+#   4. Never invoke ASTA or Feynman synthesis; PDF downloads ingest into
+#      Research Wiki unless DOWNLOAD_ONLY=1.
 #
 # Run from any directory:
 #   bash /Users/vivekanandsirohi/Desktop/antigravity/paper_agent/scripts/run_crispr_wheat_searches.sh
@@ -19,6 +20,7 @@
 #   KEY_CONCURRENCY=3 bash .../run_crispr_wheat_searches.sh
 #   WORKERS_PER_PIPELINE=1 bash .../run_crispr_wheat_searches.sh
 #   PDF_DIR=/path/to/pdfs bash .../run_crispr_wheat_searches.sh
+#   DOWNLOAD_ONLY=1 bash .../run_crispr_wheat_searches.sh
 
 # Do not enable `set -u`: macOS Bash 3.2 treats declared-but-empty indexed
 # arrays as unbound, which breaks the bounded worker-pool bookkeeping.
@@ -51,11 +53,19 @@ DOWNLOAD_WORKERS="${DOWNLOAD_WORKERS:-4}"
 STAGE1_THRESHOLD="${STAGE1_THRESHOLD:-75}"
 STAGE2_NUM_RELATED="${STAGE2_NUM_RELATED:-30}"
 FINAL_THRESHOLD="${FINAL_THRESHOLD:-70}"
+DOWNLOAD_ONLY="${DOWNLOAD_ONLY:-0}"
 DNS_READINESS_ENABLED="${DNS_READINESS_ENABLED:-1}"
 DNS_READINESS_ATTEMPTS="${DNS_READINESS_ATTEMPTS:-18}"
 DNS_READINESS_DELAY_SECONDS="${DNS_READINESS_DELAY_SECONDS:-10}"
 DNS_FAILURE_THRESHOLD="${DNS_FAILURE_THRESHOLD:-10}"
 DNS_ERROR_PATTERN='nodename nor servname provided|name or service not known|temporary failure in name resolution|getaddrinfo failed|failed to resolve'
+DOWNLOAD_ONLY_ARGS=()
+if [[ "$DOWNLOAD_ONLY" == "1" ]]; then
+  DOWNLOAD_ONLY_ARGS+=(--download-only)
+elif [[ "$DOWNLOAD_ONLY" != "0" ]]; then
+  printf 'DOWNLOAD_ONLY must be 0 or 1 (received %s).\n' "$DOWNLOAD_ONLY" >&2
+  exit 2
+fi
 
 if [[ ! -f "$MAIN" ]]; then
   printf 'Paper Agent entry point not found: %s\n' "$MAIN" >&2
@@ -542,7 +552,8 @@ for entry in "${QUERIES[@]}"; do
     --output-dir "$PDF_DIR" \
     --workers "$DOWNLOAD_WORKERS" \
     --hybrid-keywords "$query" \
-    --hybrid-min-threshold "$FINAL_THRESHOLD" >"$download_log" 2>&1 &
+    --hybrid-min-threshold "$FINAL_THRESHOLD" \
+    "${DOWNLOAD_ONLY_ARGS[@]}" >"$download_log" 2>&1 &
   ACTIVE_DOWNLOAD_PID=$!
   wait "$ACTIVE_DOWNLOAD_PID"
   download_status=$?

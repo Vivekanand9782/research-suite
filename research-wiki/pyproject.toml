@@ -39,6 +39,8 @@ dependencies = [
     "requests>=2.31.0",
     "python-dotenv>=1.0.0",
     "PyMuPDF>=1.23.0",
+    "pdfplumber>=0.11.0",
+    "liteparse>=2.21.0",
     "numpy>=1.24.0",
     "pandas>=2.0.0",
     "PyYAML>=6.0.1",
@@ -62,8 +64,8 @@ rag-query = "query:main"
 lint-wiki = "lint_wiki:main"
 
 [project.urls]
-"Repository" = "https://github.com/Vivekanand9782/research-wiki"
-"Bug Tracker" = "https://github.com/Vivekanand9782/research-wiki/issues"
+"Repository" = "https://github.com/Vivekanand9782/paper-downloader"
+"Bug Tracker" = "https://github.com/Vivekanand9782/paper-downloader/issues"
 
 [tool.setuptools]
 include-package-data = false

@@ -56,8 +56,10 @@ data/
 .venv*/
 .gemini/
 .understand-anything/
+.worktrees/
 graphify-out/
 PageIndex/
+research-wiki/.corpus_crossref_cache.json
 *.sqlite3*
 *.db
 *.docx

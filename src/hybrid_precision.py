@@ -375,6 +375,12 @@ def extract_json_object(response: str) -> Mapping[str, Any]:
     return value
 
 
+# Every distinctive term becomes a required facet and the scope gate needs all
+# required facets to match, so a literal contract is only sound for a short
+# keyword query. Above this many terms the input is prose, not keywords.
+_LITERAL_PROSE_TERM_LIMIT = 30
+
+
 def literal_scope_contract(
     initial_keywords: str,
     research_question: str = "",
@@ -395,11 +401,24 @@ def literal_scope_contract(
     for token in normalized_source.split():
         if token in _STOPWORDS or len(token) < 3:
             continue
+        # Years, DOI prefixes and page numbers are not paper-level evidence: a
+        # required facet "2024" rejects every paper published in 2023.
+        if token.isdigit():
+            continue
         target = exclusions if token in explicit_exclusions else tokens
         if token not in target:
             target.append(token)
     if not tokens:
         raise ContractError("user scope contains no positive searchable terms")
+    if len(tokens) > _LITERAL_PROSE_TERM_LIMIT:
+        raise ContractError(
+            "scope generation failed and the input reads as prose (%d distinctive "
+            "terms), not a keyword query. A literal contract makes every term a "
+            "required facet and the scope gate matches all of them, so no title or "
+            "abstract can pass; refusing the run instead of returning zero papers. "
+            "Pass a short keyword query to scrape-hybrid, or resolve known "
+            "references with enrich / scrape-inciteful." % len(tokens)
+        )
     # If the user literally supplied both singular and plural forms, treat them
     # as lexical alternatives for one concept instead of requiring both forms
     # to appear in every title/abstract.
@@ -749,10 +768,14 @@ def safe_fallback_queries(
     if any(weight > 12 for _term, weight in weighted_terms):
         raise ContractError("a required literal facet exceeds 12 query words")
 
+    # Preserve the order the user wrote the terms in: sorting equal-weight terms
+    # alphabetically turned "benzoic acid monocot" into keyword soup.
+    order = {term: index for index, term in enumerate(facet_terms)}
+
     # First-fit decreasing avoids avoidable singleton bins for uneven phrase
     # lengths while preserving deterministic output.
     chunks_with_weights: List[Tuple[List[str], int]] = []
-    for term, weight in sorted(weighted_terms, key=lambda item: (-item[1], item[0])):
+    for term, weight in sorted(weighted_terms, key=lambda item: (-item[1], order[item[0]])):
         for index, (chunk, total) in enumerate(chunks_with_weights):
             if total + weight <= 12:
                 chunk.append(term)
@@ -773,7 +796,9 @@ def safe_fallback_queries(
                 raise ContractError(
                     "literal facets cannot be paired within the 12-word query limit"
                 )
-            anchor, anchor_weight = min(anchors, key=lambda item: (item[1], item[0]))
+            anchor, anchor_weight = min(
+                anchors, key=lambda item: (item[1], order.get(item[0], 0))
+            )
             chunk.append(anchor)
             chunks_with_weights[index] = (chunk, total + anchor_weight)
 

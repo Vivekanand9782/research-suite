@@ -23,6 +23,14 @@ from typing import Any
 DOI_RE = re.compile(r"\b(10\.\d{4,9}/[-._;()/:A-Z0-9]+)", re.IGNORECASE)
 
 
+def extract_doi_from_text(text: str) -> str | None:
+    """Pull the first DOI from a block of text."""
+    m = DOI_RE.search(text)
+    if m:
+        return m.group(1).rstrip(".,;()[]")
+    return None
+
+
 def extract_doi_from_pdf(pdf_path: str | Path) -> str | None:
     """Extract DOI from a PDF — checks metadata dict first, then scans page text."""
     try:

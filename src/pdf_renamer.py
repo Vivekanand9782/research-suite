@@ -19,7 +19,10 @@ def safe_print(*args, **kwargs):
 print = safe_print
 
 # Local metadata resolution (no GenAI)
-from paper_metadata import extract_doi_from_pdf, resolve_metadata
+if __package__:
+    from .paper_metadata import extract_doi_from_pdf, resolve_metadata
+else:
+    from paper_metadata import extract_doi_from_pdf, resolve_metadata
 
 CONVENTION_REGEX = re.compile(r'^[a-z0-9]+_(unknown|[0-9]{4})_[a-z0-9]+(_[a-z0-9]+){0,2}$')
 
@@ -141,6 +144,50 @@ def create_filename(lastname, year, title):
 # A lock to serialize filesystem modifications and prevent race conditions when renaming/deduplicating
 file_lock = threading.Lock()
 
+def _slug_overlap(slug_tokens: set, title_tokens: set) -> float:
+    """Fraction of slug tokens that also appear in the resolved title."""
+    if not slug_tokens or not title_tokens:
+        return 0.0
+    return len(slug_tokens & title_tokens) / len(slug_tokens)
+
+
+def _title_tokens(title: str) -> set:
+    return {t for t in re.findall(r"[a-z0-9]+", (title or "").lower()) if len(t) >= 4}
+
+
+def _slug_tokens(basename: str) -> set:
+    """Content tokens encoded in an Author_Year_Title slug."""
+    parts = re.sub(r"_[0-9a-f]{8,10}$", "", basename).split("_")
+    if len(parts) < 3:
+        return set()
+    return {t for t in _title_tokens("_".join(parts[2:])) if not t.isdigit()}
+
+
+def verify_name_matches_content(pdf_path: str, basename: str) -> bool:
+    """Check that an existing filename still describes the PDF it points at.
+
+    A PDF whose name already follows the convention is normally left alone.
+    That is unsafe: a file can arrive already named for the wrong paper (a
+    mis-fetched PDF saved under a requested citation's name), and skipping it
+    preserves the wrong label forever. This resolves the PDF's own DOI and
+    compares the canonical title with the title encoded in the filename.
+
+    Returns True when the name is verified, unverifiable (no DOI), or clearly
+    correct. Only a confirmed contradiction returns False.
+    """
+    doi = extract_doi_from_pdf(pdf_path)
+    if not doi:
+        return True  # nothing authoritative to compare against
+    meta = resolve_metadata(doi)
+    if not meta or not meta.get("title"):
+        return True
+    slug_tokens = _slug_tokens(basename)
+    title_tokens = _title_tokens(meta["title"])
+    if not slug_tokens or not title_tokens:
+        return True
+    return _slug_overlap(slug_tokens, title_tokens) >= 0.34
+
+
 def deduplicate_and_rename(targets, dry_run=False, workers=4):
     def process_single_pdf(pdf_path):
         if not os.path.exists(pdf_path) or not pdf_path.lower().endswith('.pdf'):
@@ -149,10 +196,16 @@ def deduplicate_and_rename(targets, dry_run=False, workers=4):
         # Check if the file already conforms to the naming convention
         basename = os.path.splitext(os.path.basename(pdf_path))[0]
         if CONVENTION_REGEX.match(basename):
-            return
-            
-        print(f"  [*] Auto-renaming {pdf_path}")
-        metadata = get_metadata_offline(pdf_path)
+            # Already named correctly by convention, but the name may still be
+            # wrong: verify it against the PDF's own DOI before accepting it.
+            if not verify_name_matches_content(pdf_path, basename):
+                print(f"  [!] Name/content mismatch for {os.path.basename(pdf_path)}; renaming from PDF metadata")
+                metadata = get_metadata_offline(pdf_path)
+            else:
+                return
+        else:
+            print(f"  [*] Auto-renaming {pdf_path}")
+            metadata = get_metadata_offline(pdf_path)
         
         new_basename = create_filename(metadata.get('lastname', 'Unknown'), metadata.get('year', 'Unknown'), metadata.get('title', 'Unknown'))
         new_filename = new_basename + ".pdf"
@@ -213,7 +266,7 @@ def main():
     if os.path.isfile(target_path):
         targets.append(target_path)
     elif os.path.isdir(target_path):
-        for root, _, files in os.walk(target_path):
+        for root, dirs, files in os.walk(target_path):
             for f in files:
                 if f.lower().endswith('.pdf'):
                     targets.append(os.path.join(root, f))

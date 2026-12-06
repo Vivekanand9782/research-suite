@@ -19,6 +19,12 @@ bash /Users/vivekanandsirohi/Desktop/antigravity/paper_agent/scripts/run_crispr_
 bash /Users/vivekanandsirohi/Desktop/antigravity/paper_agent/scripts/run_vpc_searches.sh
 ```
 
+Both runners ingest each downloaded PDF into Research Wiki after acquisition. Set `DOWNLOAD_ONLY=1` to save PDFs without ingestion.
+
+```bash
+DOWNLOAD_ONLY=1 bash /Users/vivekanandsirohi/Desktop/antigravity/paper_agent/scripts/run_crispr_wheat_searches.sh
+```
+
 Run one curated theme without copying its prompt:
 
 ```bash

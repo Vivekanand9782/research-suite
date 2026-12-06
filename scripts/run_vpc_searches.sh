@@ -9,7 +9,8 @@
 #   3. Write unbuffered live output to a discovery.log for each theme.
 #   4. After discovery finishes, download PDFs serially by theme, with internal
 #      downloader workers, to avoid races in the shared destination.
-#   5. Never invoke ASTA, Feynman, or an ingestion command.
+#   5. Never invoke ASTA or Feynman synthesis; PDF downloads ingest into
+#      Research Wiki unless DOWNLOAD_ONLY=1.
 #
 # Run after other six-key Paper Agent jobs have finished:
 #   /Users/vivekanandsirohi/Desktop/antigravity/paper_agent/scripts/run_vpc_searches.sh
@@ -21,6 +22,7 @@
 #   KEY_CONCURRENCY=3 bash .../run_vpc_searches.sh
 #   WORKERS_PER_PIPELINE=1 bash .../run_vpc_searches.sh
 #   PDF_DIR=/path/to/pdfs bash .../run_vpc_searches.sh
+#   DOWNLOAD_ONLY=1 bash .../run_vpc_searches.sh
 #   ALLOW_CONCURRENT=1 bash .../run_vpc_searches.sh  # not recommended
 
 # Do not enable `set -u`: macOS Bash 3.2 treats declared-but-empty indexed
@@ -54,11 +56,19 @@ DOWNLOAD_WORKERS="${DOWNLOAD_WORKERS:-4}"
 STAGE1_THRESHOLD="${STAGE1_THRESHOLD:-75}"
 STAGE2_NUM_RELATED="${STAGE2_NUM_RELATED:-30}"
 FINAL_THRESHOLD="${FINAL_THRESHOLD:-70}"
+DOWNLOAD_ONLY="${DOWNLOAD_ONLY:-0}"
 DNS_READINESS_ENABLED="${DNS_READINESS_ENABLED:-1}"
 DNS_READINESS_ATTEMPTS="${DNS_READINESS_ATTEMPTS:-18}"
 DNS_READINESS_DELAY_SECONDS="${DNS_READINESS_DELAY_SECONDS:-10}"
 DNS_FAILURE_THRESHOLD="${DNS_FAILURE_THRESHOLD:-10}"
 DNS_ERROR_PATTERN='nodename nor servname provided|name or service not known|temporary failure in name resolution|getaddrinfo failed|failed to resolve'
+DOWNLOAD_ONLY_ARGS=()
+if [[ "$DOWNLOAD_ONLY" == "1" ]]; then
+  DOWNLOAD_ONLY_ARGS+=(--download-only)
+elif [[ "$DOWNLOAD_ONLY" != "0" ]]; then
+  printf 'DOWNLOAD_ONLY must be 0 or 1 (received %s).\n' "$DOWNLOAD_ONLY" >&2
+  exit 2
+fi
 
 if [[ ! -f "$MAIN" ]]; then
   printf 'Paper Agent entry point not found: %s\n' "$MAIN" >&2
@@ -559,7 +569,8 @@ for entry in "${QUERIES[@]}"; do
     --output-dir "$PDF_DIR" \
     --workers "$DOWNLOAD_WORKERS" \
     --hybrid-keywords "$query" \
-    --hybrid-min-threshold "$FINAL_THRESHOLD" >"$download_log" 2>&1 &
+    --hybrid-min-threshold "$FINAL_THRESHOLD" \
+    "${DOWNLOAD_ONLY_ARGS[@]}" >"$download_log" 2>&1 &
   ACTIVE_DOWNLOAD_PID=$!
   wait "$ACTIVE_DOWNLOAD_PID"
   download_status=$?

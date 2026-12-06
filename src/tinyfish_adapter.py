@@ -13,6 +13,12 @@ import logging
 import requests
 from typing import List, Dict, Any, Optional
 
+try:
+    from config import TINYFISH_API_KEY, TINYFISH_ENABLED
+except ImportError:
+    TINYFISH_API_KEY = os.environ.get("TINYFISH_API_KEY", "")
+    TINYFISH_ENABLED = bool(TINYFISH_API_KEY)
+
 import random
 
 logger = logging.getLogger(__name__)

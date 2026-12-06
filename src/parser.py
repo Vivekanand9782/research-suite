@@ -476,13 +476,16 @@ def _looks_like_supplementary_pdf(pdf_bytes, pdf_url=""):
     # supplemental journal issue or a title beginning with "Suppression".
     if has_main:
         return False
-    if _SUPPLEMENTARY_TEXT_RE.search(sample) or url_hint or metadata_hint:
+    # Short-format articles (Nature Letters, Science Reports) carry no
+    # section headings yet routinely cite "(Supplementary Information)"
+    # mid-text. Only opening-window markers identify a true supplementary
+    # file; mid-text mentions without URL/metadata corroboration are citations.
+    opening = sample[:800]
+    if _SUPPLEMENTARY_TEXT_RE.search(opening):
         return True
-    first_window = sample[:2000]
-    return (
-        'supplementary information' in first_window
-        or 'supporting information' in first_window
-    )
+    if url_hint or metadata_hint:
+        return True
+    return False
 
 
 def _validate_pdf_content(content, pdf_url=""):
@@ -2225,6 +2228,114 @@ def fetch_pdf_via_google_pdf_search(
     )
 
 
+def fetch_pdf_via_biblio(doi, output_path):
+    """Resolve a DOI to PDF bytes via the local biblio-mcp server (Sci-Hub leg)."""
+    doi = normalize_doi(doi)
+    if not doi:
+        return False, "No DOI for Biblio"
+    try:
+        import biblio_adapter
+    except ImportError:
+        return False, "biblio_adapter not available"
+    if not biblio_adapter.biblio_available():
+        return False, "Biblio channel disabled or not built"
+    try:
+        with _bounded_slot(_TITLE_LOOKUP_SEMAPHORE):
+            _raise_if_cancelled()
+            pdf_url, mirrors, _title, error = biblio_adapter.resolve_paper_pdf(doi)
+    except _DownloadCancelled:
+        raise
+    except OSError as exc:
+        _record_download_software_error(exc)
+        raise
+    except Exception as exc:
+        return False, f"Biblio resolver failed: {exc}"
+    if error and not pdf_url and not mirrors:
+        return False, f"Biblio: {error}"
+    candidates = _unique_urls(
+        [url for url in [pdf_url, *mirrors] if url]
+    )
+    if not candidates:
+        return False, "Biblio resolved no URLs"
+    return _download_from_url_candidates(
+        candidates,
+        output_path,
+        "Biblio SciHub",
+        timeout=45,
+        trusted_pdf_candidates=True,
+    )
+
+
+_CHALLENGE_TITLE_RE = re.compile(
+    r"verific|challenge|captcha|just a moment|attention required|access denied|"
+    r"are you a robot|prove you.?re human|service unavailable|error 4\d\d|error 5\d\d",
+    re.IGNORECASE,
+)
+
+
+def fetch_title_by_doi(doi):
+    """Resolve a DOI to its canonical title via Crossref (free, keyless)."""
+    doi = str(doi or "").strip()
+    if not doi:
+        return None
+    try:
+        url = f"https://api.crossref.org/works/{urllib.parse.quote(doi)}"
+        email = config.DEFAULT_EMAIL
+        req = urllib.request.Request(
+            url, headers={"User-Agent": f"BibParser/1.0 (mailto:{email})"}
+        )
+        with urllib.request.urlopen(req, timeout=15) as response:
+            data = json.loads(response.read().decode())
+        titles = (data.get("message") or {}).get("title") or []
+        return _clean_title(titles[0]) if titles else None
+    except Exception:
+        return None
+
+
+def fetch_pdf_via_biblio_title(title, output_path):
+    """Resolve a title to PDF bytes via biblio-mcp, with title verification."""
+    title = _clean_title(title)
+    if not title or title == "N/A":
+        return False, "No title for Biblio"
+    try:
+        import biblio_adapter
+    except ImportError:
+        return False, "biblio_adapter not available"
+    if not biblio_adapter.biblio_available():
+        return False, "Biblio channel disabled or not built"
+    try:
+        with _bounded_slot(_TITLE_LOOKUP_SEMAPHORE):
+            _raise_if_cancelled()
+            pdf_url, mirrors, returned_title, error = (
+                biblio_adapter.resolve_paper_pdf(title)
+            )
+    except _DownloadCancelled:
+        raise
+    except OSError as exc:
+        _record_download_software_error(exc)
+        raise
+    except Exception as exc:
+        return False, f"Biblio resolver failed: {exc}"
+    if error and not pdf_url and not mirrors:
+        return False, f"Biblio: {error}"
+    if returned_title and _CHALLENGE_TITLE_RE.search(returned_title):
+        return False, "Biblio challenge-walled (Sci-Hub verification page, no PDF reachable)"
+    if returned_title and not _titles_match(title, _clean_title(returned_title)):
+        return False, "Biblio title mismatch (skipped to avoid wrong paper)"
+    candidates = _unique_urls(
+        [url for url in [pdf_url, *mirrors] if url]
+    )
+    if not candidates:
+        return False, "Biblio resolved no URLs"
+    return _download_from_url_candidates(
+        candidates,
+        output_path,
+        "Biblio Title",
+        timeout=_OPERATION_TIMEOUT_SECONDS,
+        trusted_pdf_candidates=True,
+    )
+
+
 def fetch_pdf_via_tinyfish_search(title, output_path):
     """Resolve free-search URLs only from conservatively title-matched results."""
     title = _clean_title(title)
@@ -2405,6 +2516,7 @@ def _download_pdf_impl(entry, output_path):
                 # concurrency-capable mirrors use full cascade, fragile ones
                 # fall back to headers-only to avoid rate-limit bans.
                 (_try_scihub, (target_doi, output_path)),
+                (fetch_pdf_via_biblio, (target_doi, output_path)),
             )
             for fetcher, args in providers:
                 _raise_if_cancelled()
@@ -2426,6 +2538,7 @@ def _download_pdf_impl(entry, output_path):
 
         if include_title_fallback and title and title != "N/A":
             title_providers = (
+                (fetch_pdf_via_biblio_title, (title, output_path)),
                 (fetch_pdf_via_tinyfish_search, (title, output_path)),
                 (fetch_pdf_from_google_scholar, (title, authors, output_path)),
                 (fetch_pdf_from_researchgate, (title, output_path)),
@@ -2647,7 +2760,100 @@ def _exclusive_file_lock(lock_path, timeout_seconds=60.0):
                 pass
 
 
-def run_download(file_path: str, output_dir: str = None, max_workers: int = 5):
+def ingest_downloaded_pdfs(
+    pdf_paths,
+    *,
+    pdf_folder=None,
+    skip_summary=None,
+    skip_pageindex=None,
+    output_folder=None,
+    text_folder=None,
+    force=False,
+):
+    """Hand PDFs to Research Wiki synchronously via wiki_bridge."""
+    import sys
+    import wiki_bridge
+
+    if not force and not _env_flag("PAPER_AGENT_AUTO_INGEST", True):
+        return {"status": "disabled", "pdfs": 0}
+
+    valid_pdfs = []
+    seen = set()
+    for raw_path in pdf_paths or ():
+        if not raw_path:
+            continue
+        candidate = Path(raw_path).expanduser().resolve()
+        if candidate.is_file() and candidate.suffix.lower() == ".pdf" and candidate not in seen:
+            seen.add(candidate)
+            valid_pdfs.append(candidate)
+    if not valid_pdfs:
+        return {"status": "skipped", "pdfs": 0}
+
+    explicit_python = os.environ.get("PAPER_AGENT_INGEST_PYTHON", "").strip()
+    venv_python = (
+        Path(config.WORKSPACE_ROOT).expanduser().resolve()
+        / ".venv"
+        / "bin"
+        / "python"
+    )
+    if explicit_python:
+        python_bin = explicit_python
+    elif venv_python.is_file() and os.access(venv_python, os.X_OK):
+        python_bin = str(venv_python)
+    else:
+        python_bin = sys.executable
+
+    resolved_pdf_folder = Path(
+        pdf_folder or config.SHARED_PDF_DIR
+    ).expanduser().resolve()
+    use_skip_summary = (
+        _env_flag("PAPER_AGENT_AUTO_INGEST_SKIP_SUMMARY", False)
+        if skip_summary is None
+        else bool(skip_summary)
+    )
+    use_skip_pageindex = (
+        _env_flag("PAPER_AGENT_AUTO_INGEST_SKIP_PAGEINDEX", False)
+        if skip_pageindex is None
+        else bool(skip_pageindex)
+    )
+
+    _safe_print(f"[*] Ingesting {len(valid_pdfs)} PDF(s) into Research Wiki...")
+    try:
+        returncode = wiki_bridge.ingest_pdfs(
+            valid_pdfs,
+            pdf_folder=resolved_pdf_folder,
+            skip_summary=use_skip_summary,
+            skip_pageindex=use_skip_pageindex,
+            output_folder=output_folder,
+            text_folder=text_folder,
+            python_bin=python_bin,
+        )
+    except FileNotFoundError:
+        _safe_print("[!] Auto-ingest skipped: research-wiki/ingest_parallel.py not found.")
+        return {"status": "unavailable", "pdfs": len(valid_pdfs)}
+    except OSError as exc:
+        _safe_print(f"[!] Auto-ingest failed to start: {exc}")
+        return {"status": "error", "returncode": -1, "pdfs": len(valid_pdfs)}
+
+    if returncode != 0:
+        _safe_print(
+            f"[!] Auto-ingest exited with code {returncode}; "
+            f"PDFs remain saved in '{resolved_pdf_folder}'."
+        )
+        return {"status": "error", "returncode": returncode, "pdfs": len(valid_pdfs)}
+
+    _safe_print(
+        f"[+] Auto-ingest complete for {len(valid_pdfs)} PDF(s); local RAG index will refresh on next query."
+    )
+    return {"status": "ok", "returncode": 0, "pdfs": len(valid_pdfs)}
+
+
+def run_download(
+    file_path: str,
+    output_dir: str = None,
+    max_workers: int = 5,
+    auto_ingest: bool | None = None,
+):
     """Run one serialized, resumable PDF acquisition transaction."""
     resolved_output = Path(output_dir or config.SHARED_PDF_DIR).resolve()
     resolved_output.mkdir(parents=True, exist_ok=True)
@@ -2664,9 +2870,48 @@ def run_download(file_path: str, output_dir: str = None, max_workers: int = 5):
     with _DOWNLOAD_RUN_LOCK:
         with _exclusive_file_lock(lock_paths[0], timeout_seconds):
             with _exclusive_file_lock(lock_paths[1], timeout_seconds):
-                return _run_download_locked(
+                result = _run_download_locked(
                     file_path, str(resolved_output), max_workers=max_workers
                 )
+    if (
+        result is not None
+        and auto_ingest is not False
+        and result.get("downloaded_paths")
+    ):
+        result["ingest"] = ingest_downloaded_pdfs(
+            result["downloaded_paths"], pdf_folder=resolved_output
+        )
+    return result
+
+
+def _workbook_text(value) -> str:
+    if value is None or value != value:
+        return ""
+    return str(value)
+
+
+def _workbook_paper_key(row) -> str | None:
+    """Identity for one workbook row: DOI first, title only for no-DOI rows."""
+    return stable_paper_key({
+        "doi": _workbook_text(row.get("DOI")),
+        "title": _clean_title(_workbook_text(row.get("Title"))),
+    })
+
+
+def _dedupe_workbook_rows(rows) -> list[dict]:
+    """Keep the last row for each stable key while preserving unidentified rows."""
+    positions = {}
+    unknown_positions = []
+    ordered = []
+    for row in rows:
+        key = _workbook_paper_key(row)
+        if key is None:
+            unknown_positions.append(len(ordered))
+        else:
+            positions[key] = len(ordered)
+        ordered.append(row)
+    keep = set(positions.values()) | set(unknown_positions)
+    return [row for index, row in enumerate(ordered) if index in keep]
 
 
 def _finalize_source_workbook(successful_entries, source_titles_xlsx):
@@ -2695,15 +2940,17 @@ def _finalize_source_workbook(successful_entries, source_titles_xlsx):
             }
             for entry, installed_path in successful_entries
         ]
-        updated_df = (
-            _pd.concat([existing_df, _pd.DataFrame(rows)], ignore_index=True)
-            if not existing_df.empty
-            else _pd.DataFrame(rows)
-        )
-        if "Title" in updated_df.columns:
-            updated_df = updated_df.drop_duplicates(
-                subset=["Title"], keep="last"
+        combined_rows = []
+        if not existing_df.empty:
+            combined_rows.extend(row.to_dict() for _, row in existing_df.iterrows())
+        combined_rows.extend(rows)
+        updated_df = _pd.DataFrame(_dedupe_workbook_rows(combined_rows))
+        if not existing_df.empty:
+            ordered_columns = list(existing_df.columns)
+            ordered_columns.extend(
+                column for column in updated_df.columns if column not in ordered_columns
             )
+            updated_df = updated_df.reindex(columns=ordered_columns)
         source_titles_xlsx.parent.mkdir(parents=True, exist_ok=True)
         temporary_workbook = None
         try:
@@ -2827,7 +3074,7 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         for candidate in download_dir.glob("*.pdf")
         if candidate.is_file()
     }
-    workbook_paths_by_title = {}
+    workbook_paths_by_key = {}
     if source_titles_xlsx.exists():
         try:
             import pandas as _pd
@@ -2835,12 +3082,12 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
             workbook = _pd.read_excel(source_titles_xlsx)
             if "Title" in workbook.columns and "Local PDF" in workbook.columns:
                 for _, row in workbook.iterrows():
-                    title_key = normalize_title(_clean_title(row.get("Title")))
+                    row_key = _workbook_paper_key(row)
                     raw_path = row.get("Local PDF")
-                    if title_key and isinstance(raw_path, str):
+                    if row_key and isinstance(raw_path, str):
                         candidate = Path(raw_path).expanduser()
                         if candidate.is_file():
-                            workbook_paths_by_title[title_key] = candidate.resolve()
+                            workbook_paths_by_key[row_key] = candidate.resolve()
         except Exception as exc:
             raise OSError(f"Unreadable source workbook: {source_titles_xlsx}") from exc
 
@@ -2853,6 +3100,7 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
     unavailable_retry_seconds = unavailable_retry_days * 24 * 60 * 60
     now = int(time.time())
     to_download = []
+    existing_paths = []
     already = 0
     cached_unavailable = 0
     scheduled_keys = set()
@@ -2874,24 +3122,20 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         prior = manifest["papers"].get(paper_key) or {}
         central = central_papers.get(paper_key) or {}
 
-        # Already downloaded — in this run dir OR the central store — and the
-        # file still exists → skip. Consulting the central manifest gives
-        # DOI-level dedup across runs, so a fresh per-run output dir no longer
-        # re-downloads papers already present in the corpus.
+        # Already downloaded in this run dir OR central store -> skip download.
         already_hit = False
         for rec in (prior, central):
             rec_path = Path(str(rec.get("path") or "")).expanduser()
             if rec.get("status") == "downloaded" and rec_path.is_file():
                 already += 1
                 already_hit = True
+                if rec_path.suffix.lower() == ".pdf":
+                    existing_paths.append(str(rec_path.resolve()))
                 break
         if already_hit:
             continue
 
-        # Known unavailable — in this run dir OR the central store — under the
-        # current resolver policy and within the retry window → skip the
-        # expensive resolver cascade rather than re-attempting a paywalled paper
-        # on every overlapping-topic run.
+        # Known unavailable within retry window -> skip cascade.
         cached_hit = False
         for rec in (prior, central):
             try:
@@ -2918,8 +3162,8 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         filename = _build_pdf_filename(entry)
         final_path = _safe_child_path(download_dir, filename)
         existing_path = existing_by_name.get(filename.casefold())
-        if existing_path is None and title_key:
-            existing_path = workbook_paths_by_title.get(title_key)
+        if existing_path is None:
+            existing_path = workbook_paths_by_key.get(paper_key)
         if existing_path is not None and existing_path.is_file():
             manifest["papers"][paper_key] = {
                 "title": entry.get("title", ""),
@@ -2932,6 +3176,8 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
                 "attempt_count": int(prior.get("attempt_count") or 0),
                 "updated_at": int(time.time()),
             }
+            if existing_path.suffix.lower() == ".pdf":
+                existing_paths.append(str(existing_path.resolve()))
             already += 1
             continue
         temp_name = f"{Path(filename).stem}.{uuid.uuid4().hex}.part"
@@ -2987,7 +3233,12 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         report = build_report(final_status, pending=0)
         _atomic_write_json(report_path, report)
         _safe_print("[*] Nothing new to download.")
-        return {**report, "report": str(report_path)}
+        return {
+            **report,
+            "report": str(report_path),
+            "downloaded_paths": [],
+            "existing_paths": list(dict.fromkeys(existing_paths)),
+        }
 
     cancellation_event = threading.Event()
 
@@ -3194,17 +3445,55 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         f"{cached_unavailable} current-policy unavailable records cached."
     )
     _safe_print(f"[+] Download report: {report_path}")
-    return {**report, "report": str(report_path)}
+    return {
+        **report,
+        "report": str(report_path),
+        "downloaded_paths": [str(path) for _, path in successful_entries],
+        "existing_paths": list(dict.fromkeys(existing_paths)),
+    }
 
-if __name__ == "__main__":
+def _run_download_cli(argv=None):
     parser = argparse.ArgumentParser(description="Download PDFs for papers in a Markdown file.")
     parser.add_argument("input", help="Input enriched Markdown file path")
     parser.add_argument("--output", default="pdfs", help="Output directory for PDFs")
     parser.add_argument("--workers", type=int, default=5, help="Number of parallel download workers")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--download-only", action="store_true",
+        help="Save PDFs without ingesting them into Research Wiki",
+    )
+    args = parser.parse_args(argv)
     
     try:
-        run_download(args.input, args.output, max_workers=args.workers)
+        result = run_download(
+            args.input, args.output, max_workers=args.workers, auto_ingest=False
+        )
+        if result is None:
+            raise RuntimeError("PDF acquisition did not produce a result")
+        if not args.download_only:
+            import wiki_bridge
+
+            entries = parse_md_entries(args.input)
+            pdf_paths = wiki_bridge.downloaded_pdf_paths(
+                entries, [result.get("manifest")]
+            )
+            if pdf_paths:
+                ingest_status = wiki_bridge.ingest_pdfs(
+                    pdf_paths, pdf_folder=args.output
+                )
+                if ingest_status:
+                    raise RuntimeError(
+                        f"Research Wiki ingestion failed with exit code {ingest_status}"
+                    )
+            else:
+                _safe_print("[*] No accessible local PDFs to ingest into Research Wiki.")
+        if int(result.get("errors", 0)) > 0:
+            raise RuntimeError(
+                f"PDF acquisition reported {int(result.get('errors', 0))} software error(s)"
+            )
     except Exception as e:
         import sys
         sys.exit(f"Error: {e}")
+
+
+if __name__ == "__main__":
+    _run_download_cli()

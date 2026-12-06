@@ -2,7 +2,6 @@ import asyncio
 import hashlib
 import json
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ import ingest_parallel
 import lint_wiki
 import pageindex_ingest_hook
 import pdf_extractor
-import ingest_watch
 from pdf_extractor import ResearchPaperExtractor, paper_id_for
 from pipeline_state import PipelineState
 
@@ -268,51 +266,8 @@ def test_pageindex_failed_input_records_failure_without_tree(tmp_path, monkeypat
     assert "bad--0123456789abcdef.md" in data["failed"]
 
 
-def test_watcher_filename_acceptance_and_dry_run_writes_nothing(tmp_path, monkeypatch, capsys):
-    folder = tmp_path / "watch"
-    folder.mkdir()
-    valid_legacy = folder / "Smith_2024_Multi_word_legacy_title.pdf"
-    valid_actual = folder / "Smith_2024_Multi_word_Title_0123456789.pdf"
-    raw = folder / "incoming_scan.pdf"
-    hidden = folder / ".hidden_2024_x.pdf"
-    partial = folder / "Smith_2024_Title_0123456789.pdf.part"
-    for p in [valid_legacy, valid_actual, raw, hidden, partial]:
-        p.write_bytes(b"%PDF-1.4\n")
-
-    found = ingest_watch._find_new_pdfs(folder, 0, {})
-    assert set(found) == {valid_legacy, valid_actual}
-
-    monkeypatch.setattr(ingest_watch, "LOG_DIR", tmp_path / "watch-state")
-    monkeypatch.setattr(ingest_watch, "STATE_FILE", tmp_path / "watch-state" / "state.json")
-    monkeypatch.setattr(ingest_watch, "LOG_FILE", tmp_path / "watch-state" / "log")
-    monkeypatch.setattr(ingest_watch, "PID_FILE", tmp_path / "watch-state" / "pid")
-    monkeypatch.setattr(ingest_watch, "LOCK_FILE", tmp_path / "watch-state" / "lock")
-    monkeypatch.setattr(sys, "argv", ["ingest_watch.py", "--folder", str(folder), "--once", "--dry-run"])
-    assert ingest_watch._main() == 0
-    out = capsys.readouterr().out
-    assert str(valid_legacy) in out
-    assert str(valid_actual) in out
-    assert not (tmp_path / "watch-state").exists()
 
 
-def test_watcher_deferred_and_missing_markers_do_not_increment_failures(tmp_path, monkeypatch):
-    monkeypatch.setattr(ingest_watch, "LOG_DIR", tmp_path / "watch-state")
-    monkeypatch.setattr(ingest_watch, "STATE_FILE", tmp_path / "watch-state" / "state.json")
-    monkeypatch.setattr(ingest_watch, "LOG_FILE", tmp_path / "watch-state" / "log")
-    pdf = tmp_path / "Smith_2024_Title_0123456789.pdf"
-    pdf.write_bytes(b"one")
-    state = {"processed": {}, "failures": {}}
-    unresolved = {"done": set(), "failed": set(), "deferred": {str(pdf.resolve())}}
-    for _ in range(3):
-        ingest_watch._record_batch(state, [pdf], unresolved)
-        assert state["failures"] == {}
-        assert state["processed"] == {}
-
-    failed_once = {"done": set(), "failed": {str(pdf.resolve())}, "deferred": set()}
-    ingest_watch._record_batch(state, [pdf], failed_once)
-    assert state["failures"][str(pdf.resolve())]["count"] == 1
-    data = json.loads((tmp_path / "watch-state" / "state.json").read_text(encoding="utf-8"))
-    assert data["failures"][str(pdf.resolve())]["count"] == 1
 
 
 def test_prepass_cache_reused_by_ai_phase_and_missing_summary_revalidates(tmp_path, monkeypatch):
@@ -443,30 +398,6 @@ def test_pageindex_pdf_hook_uses_supplied_fingerprint_and_markdown_hash(tmp_path
     assert second["status"] == "completed"
 
 
-def test_watcher_run_ingest_classifies_exact_done_failed_deferred_markers(tmp_path, monkeypatch):
-    pdf_done = tmp_path / "Smith_2024_Done_0123456789.pdf"
-    pdf_fail = tmp_path / "Smith_2024_Fail_0123456789.pdf"
-    pdf_defer = tmp_path / "Smith_2024_Defer_0123456789.pdf"
-    for pdf in [pdf_done, pdf_fail, pdf_defer]:
-        pdf.write_bytes(b"%PDF-1.4\n")
-
-    class Result:
-        returncode = 1
-        stdout = (
-            f"__DONE__\t{pdf_done.resolve()}\n"
-            f"__FAILED__\t{pdf_fail.resolve()}\n"
-            f"__DEFERRED__\t{pdf_defer.resolve()}\n"
-        )
-        stderr = "batch exited"
-
-    monkeypatch.setattr(ingest_watch.subprocess, "run", lambda *a, **k: Result())
-    monkeypatch.setattr(ingest_watch, "_log", lambda msg: None)
-    markers = ingest_watch._run_ingest([pdf_done, pdf_fail, pdf_defer], 1, False)
-    assert markers == {
-        "done": {str(pdf_done.resolve())},
-        "failed": {str(pdf_fail.resolve())},
-        "deferred": {str(pdf_defer.resolve())},
-    }
 
 
 def test_input_changed_during_processing_is_deferred_and_not_completion_marked(tmp_path, monkeypatch):
@@ -710,50 +641,8 @@ def test_fingerprint_bytes_read_once_across_prepass_and_ai_phase_for_270_pdfs(tm
     assert opens["pdfs"] == 270
 
 
-def test_watcher_unchanged_processed_poll_uses_no_pdf_byte_reads(tmp_path, monkeypatch):
-    folder = tmp_path / "watch"
-    folder.mkdir()
-    pdf = folder / "Smith_2024_Title_0123456789.pdf"
-    pdf.write_bytes(b"%PDF-1.4\npayload")
-    stamp = ingest_watch._stat_stamp(pdf)
-    processed = {str(pdf.resolve()): list(stamp)}
-    import builtins
-    real_open = builtins.open
-
-    def forbidden_pdf_open(file, *args, **kwargs):
-        if str(file).endswith(".pdf"):
-            raise AssertionError("unchanged watcher poll read PDF bytes")
-        return real_open(file, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "open", forbidden_pdf_open)
-    assert ingest_watch._find_new_pdfs(folder, time.time(), processed) == []
-    assert ingest_watch._scan_pdf_stamps(folder, time.time(), processed) == []
 
 
-def test_watcher_replacement_after_worker_is_not_marked_done_and_failure_counts_are_stamp_scoped(tmp_path, monkeypatch):
-    monkeypatch.setattr(ingest_watch, "LOG_DIR", tmp_path / "watch-state")
-    monkeypatch.setattr(ingest_watch, "STATE_FILE", tmp_path / "watch-state" / "state.json")
-    monkeypatch.setattr(ingest_watch, "LOG_FILE", tmp_path / "watch-state" / "log")
-    monkeypatch.setattr(ingest_watch, "_log", lambda msg: None)
-    pdf = tmp_path / "Smith_2024_Title_0123456789.pdf"
-    pdf.write_bytes(b"first")
-    key = str(pdf.resolve())
-    first_stamp = list(ingest_watch._stat_stamp(pdf))
-    state = {"processed": {}, "failures": {}}
-
-    pdf.write_bytes(b"replacement-after-worker")
-    ingest_watch._record_batch(state, [pdf], {"done": {key}, "failed": set(), "deferred": set()}, {key: first_stamp})
-    assert key not in state["processed"]
-
-    pdf.write_bytes(b"bad one")
-    bad1_stamp = list(ingest_watch._stat_stamp(pdf))
-    ingest_watch._record_batch(state, [pdf], {"done": set(), "failed": {key}, "deferred": set()}, {key: bad1_stamp})
-    assert state["failures"][key]["count"] == 1
-    pdf.write_bytes(b"bad two is a fresh replacement")
-    bad2_stamp = list(ingest_watch._stat_stamp(pdf))
-    ingest_watch._record_batch(state, [pdf], {"done": set(), "failed": {key}, "deferred": set()}, {key: bad2_stamp})
-    assert state["failures"][key]["count"] == 1
-    assert state["failures"][key]["stamp"] == bad2_stamp
 
 
 def test_pageindex_changed_input_during_parse_leaves_old_tree_and_indexed_manifest(tmp_path, monkeypatch):
@@ -925,15 +814,6 @@ def test_top_level_overlong_name_gets_collision_safe_bounded_id(tmp_path):
         assert len((pid + suffix).encode("utf-8")) < 220
 
 
-def test_watcher_legacy_processed_record_adopted_only_when_unchanged_since_checkpoint(tmp_path):
-    folder = tmp_path / "watch"
-    folder.mkdir()
-    pdf = folder / "Smith_2024_Title_0123456789.pdf"
-    pdf.write_bytes(b"legacy")
-    key = str(pdf.resolve())
-    checkpoint = pdf.stat().st_mtime + 1
-    assert ingest_watch._find_new_pdfs(folder, checkpoint, [key]) == []
-    assert ingest_watch._find_new_pdfs(folder, 0, [key]) == [pdf]
 
 
 def test_force_with_prepass_does_not_extract_same_pdf_twice(tmp_path, monkeypatch):
