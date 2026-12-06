@@ -240,6 +240,18 @@ def test_set_llm_validates_base_url_before_saving(root, provider_args, monkeypat
     assert "Invalid LLM base URL" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("root", sorted({WORKSPACE_ROOT, REPO_ROOT}))
+def test_set_llm_refuses_to_write_keys_for_invalid_active_url(root, monkeypatch, capsys):
+    script = str(root / "scripts" / "set_llm.py")
+    monkeypatch.setattr(sys, "argv", [script, "--keys", "new-fixture"])
+    monkeypatch.setattr(llm_config, "update_env_file", lambda updates: pytest.fail("wrote keys for invalid endpoint"))
+    env = {"LLM_BASE_URL": "not-a-url", "GENERAL_COMPUTE_API_KEYS": "old-fixture"}
+    with patch.dict(os.environ, env, clear=True), pytest.raises(SystemExit) as exc:
+        runpy.run_path(script, run_name="__main__")
+    assert exc.value.code == 2
+    assert "Invalid LLM base URL" in capsys.readouterr().err
+
+
 def test_invalid_base_url_does_not_break_wiki_imports_or_allow_requests():
     result = subprocess.run(
         [

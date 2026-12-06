@@ -258,10 +258,12 @@ def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoin
     return DEFAULT_PROVIDER, PROVIDER_PRESETS[DEFAULT_PROVIDER]["base_url"]
 
 
-def get_provider(environ: Mapping[str, str] | None = None) -> str:
+def get_provider(
+    environ: Mapping[str, str] | None = None, *, require_valid_endpoint: bool = False,
+) -> str:
     """Return the active provider for the selected endpoint."""
     return _resolve_provider_route(
-        os.environ if environ is None else environ, require_valid_endpoint=False,
+        os.environ if environ is None else environ, require_valid_endpoint=require_valid_endpoint,
     )[0]
 
 
