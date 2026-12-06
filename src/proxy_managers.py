@@ -56,7 +56,7 @@ def _openalex_url_with_key(url: str) -> str:
     return f"{url}{sep}api_key={key}"
 
 
-def _get_openalex_work(doi: str) -> dict[str, Any] | None:
+def _get_openalex_work(doi: str, *, email: str | None = None) -> dict[str, Any] | None:
     """Return one OpenAlex Work record for a DOI, with safe key rotation."""
     import urllib.parse
     from paper_utils import normalize_doi
@@ -69,8 +69,9 @@ def _get_openalex_work(doi: str) -> dict[str, Any] | None:
         "https://api.openalex.org/works/https://doi.org/"
         + urllib.parse.quote(doi_clean, safe="")
     )
-    email = config.DEFAULT_EMAIL
-    if email and config.is_valid_contact_email(email):
+    if email is None and config.is_valid_contact_email(config.DEFAULT_EMAIL):
+        email = config.DEFAULT_EMAIL
+    if email:
         url += "?" + urllib.parse.urlencode({"mailto": email})
     url = _openalex_url_with_key(url)
     try:

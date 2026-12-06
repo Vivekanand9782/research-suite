@@ -63,6 +63,7 @@ python3 src/main.py scrape-hybrid "TaMFT wheat seed dormancy" --output-dir data/
 | `--stage2-num-related N` | Related papers per Inciteful seed (1–500) | `30` |
 | `--final-threshold N` | Auto-download score boundary (safe range 60–100; scope still mandatory) | `80` |
 | `--rank-only` | Write rankings/decisions without downloading PDFs | `false` |
+| `--email EMAIL` | Override the contact sent to providers that support a contact address | Provider-specific configured defaults |
 | `--synthesize` | Run optional ASTA + Feynman analysis on approved papers | `false` |
 | `--no-paper-search-mcp` | Disable complementary MCP connectors for this run | `false` |
 | `--paper-search-sources` | Comma-separated list of MCP sources (`pubmed,pmc,core,hal`) | Default curated set |

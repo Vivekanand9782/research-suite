@@ -222,7 +222,7 @@ def fetch_doi_from_crossref(title, authors=None):
         query += f" {first_author}"
     encoded_query = urllib.parse.quote(query)
     url = f"https://api.crossref.org/works?query={encoded_query}&rows=1"
-    email = config.DEFAULT_EMAIL
+    email = _download_contact_email() or config.DEFAULT_EMAIL
     try:
         headers = {'User-Agent': f'BibParser/1.0 (mailto:{email})'}
         req = urllib.request.Request(url, headers=headers)
@@ -267,8 +267,8 @@ def fetch_doi_from_openalex(title, authors=None):
         first_author = authors.split(',')[0].split(' and ')[0].strip()
         query += f" {first_author}"
     encoded_query = urllib.parse.quote(query)
-    email = config.DEFAULT_EMAIL
-    url = f"https://api.openalex.org/works?filter=title.search:{encoded_query}&mailto={email}"
+    email = _download_contact_email() or config.DEFAULT_EMAIL
+    url = f"https://api.openalex.org/works?filter=title.search:{encoded_query}&" + urllib.parse.urlencode({"mailto": email})
     # Rotate api_key across configured OpenAlex keys (each rated ~1000 req/day).
     url = _openalex_url_with_key(url)
     try:
@@ -308,7 +308,13 @@ def _valid_contact_email(value):
     return config.is_valid_contact_email(value)
 
 
+def _download_contact_email():
+    return getattr(_download_state, "contact_email", None)
+
+
 def _configured_contact_email():
+    if email := _download_contact_email():
+        return email
     for value in (os.environ.get("UNPAYWALL_EMAIL"), config.DEFAULT_EMAIL):
         if _valid_contact_email(value):
             return str(value).strip()
@@ -1521,7 +1527,8 @@ def fetch_pdf_from_doi_direct(doi, output_path):
 
 def fetch_pdf_from_openalex(doi, output_path):
     """Try original OA locations, then the separately budgeted content cache."""
-    work = _get_openalex_work(doi)
+    email = _download_contact_email()
+    work = _get_openalex_work(doi, email=email) if email else _get_openalex_work(doi)
     if not work:
         return False, None
     candidates = _openalex_pdf_candidates(work)
@@ -1638,6 +1645,8 @@ def fetch_pdf_from_ncbi(doi, output_path):
     )
     if NCBI_API_KEY:
         search_url += "&" + urllib.parse.urlencode({"api_key": NCBI_API_KEY})
+    if email := _download_contact_email():
+        search_url += "&" + urllib.parse.urlencode({"tool": "PaperAgent", "email": email})
     try:
         response = session.get(
             search_url, timeout=_bounded_timeout(_OPERATION_TIMEOUT_SECONDS)
@@ -1777,6 +1786,8 @@ def fetch_pdf_from_core(doi, output_path):
     if not doi or doi == "N/A" or not req_lib:
         return False, None
     headers = {"Content-Type": "application/json"}
+    if email := _download_contact_email():
+        headers["User-Agent"] = f"PaperAgent/1.0 (mailto:{email})"
     if CORE_API_KEY:
         headers["Authorization"] = f"Bearer {CORE_API_KEY}"
     try:
@@ -1970,9 +1981,18 @@ def fetch_pdf_from_mcp(doi, title, output_path):
     # The dependency's own _download_from_url catches filesystem errors and
     # uses unrestricted httpx redirects. Connectors are therefore used only to
     # resolve candidate URLs; all bytes flow through our validated dispatcher.
+    email = _download_contact_email()
+
+    def searcher_with_contact(source, searcher):
+        if email:
+            from paper_search_mcp_adapter import configure_searcher_contact
+            configure_searcher_contact(source, searcher, email)
+        return searcher
+
     try:
+        resolver = UnpaywallResolver(email=email) if email else UnpaywallResolver()
         candidate = loop.run_until_complete(
-            asyncio.to_thread(UnpaywallResolver().resolve_best_pdf_url, doi)
+            asyncio.to_thread(resolver.resolve_best_pdf_url, doi)
         )
         if candidate:
             success, source = _download_from_url_candidates(
@@ -1992,7 +2012,7 @@ def fetch_pdf_from_mcp(doi, title, output_path):
 
     try:
         papers = loop.run_until_complete(
-            asyncio.to_thread(CORESearcher().search, doi, 2)
+            asyncio.to_thread(searcher_with_contact("core", CORESearcher()).search, doi, 2)
         )
         candidates = [
             getattr(paper, "pdf_url", None)
@@ -2015,13 +2035,13 @@ def fetch_pdf_from_mcp(doi, title, output_path):
     except Exception:
         pass
 
-    for name, searcher_class in (
-        ("EuropePMC", EuropePMCSearcher),
-        ("PMC", PMCSearcher),
+    for name, source, searcher_class in (
+        ("EuropePMC", "europepmc", EuropePMCSearcher),
+        ("PMC", "pmc", PMCSearcher),
     ):
         try:
             papers = loop.run_until_complete(
-                asyncio.to_thread(searcher_class().search, doi, 2)
+                asyncio.to_thread(searcher_with_contact(source, searcher_class()).search, doi, 2)
             )
             candidates = [
                 getattr(paper, "pdf_url", None)
@@ -2853,6 +2873,8 @@ def run_download(
     output_dir: str = None,
     max_workers: int = 5,
     auto_ingest: bool | None = None,
+    *,
+    contact_email: str | None = None,
 ):
     """Run one serialized, resumable PDF acquisition transaction."""
     resolved_output = Path(output_dir or config.SHARED_PDF_DIR).resolve()
@@ -2871,7 +2893,8 @@ def run_download(
         with _exclusive_file_lock(lock_paths[0], timeout_seconds):
             with _exclusive_file_lock(lock_paths[1], timeout_seconds):
                 result = _run_download_locked(
-                    file_path, str(resolved_output), max_workers=max_workers
+                    file_path, str(resolved_output), max_workers=max_workers,
+                    contact_email=contact_email,
                 )
     if (
         result is not None
@@ -2977,7 +3000,10 @@ def _finalize_source_workbook(successful_entries, source_titles_xlsx):
         return f"Workbook update failed: {type(exc).__name__}"
 
 
-def _run_download_locked(file_path: str, output_dir: str = None, max_workers: int = 5):
+def _run_download_locked(
+    file_path: str, output_dir: str = None, max_workers: int = 5, *,
+    contact_email: str | None = None,
+):
     """Download PDFs with incremental state and cooperative Ctrl-C handling."""
     output_dir = output_dir or config.SHARED_PDF_DIR
     input_path = Path(file_path)
@@ -3058,7 +3084,7 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
                 # block a download run.
                 central_papers = {}
 
-    if not _configured_contact_email():
+    if not contact_email and not _configured_contact_email():
         _safe_print(
             "  [!] Unpaywall disabled: set a real DEFAULT_EMAIL or "
             "UNPAYWALL_EMAIL to enable its API."
@@ -3248,6 +3274,7 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
         _download_state.software_error = None
         temp_path.unlink(missing_ok=True)
         installed_path = None
+        _download_state.contact_email = contact_email
         try:
             _raise_if_cancelled()
             success, result = download_pdf(entry, str(temp_path))
@@ -3268,6 +3295,7 @@ def _run_download_locked(file_path: str, output_dir: str = None, max_workers: in
                 temp_path.unlink(missing_ok=True)
             return index, success, result, installed_path, sha256
         finally:
+            _download_state.contact_email = None
             if installed_path is None:
                 temp_path.unlink(missing_ok=True)
             _close_thread_session()
