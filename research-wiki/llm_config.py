@@ -216,7 +216,8 @@ _PROVIDER_HOSTS.update({
 })
 
 
-def _provider_for_url(base_url: str) -> str | None:
+def get_provider_for_base_url(base_url: str) -> str | None:
+    """Validate an endpoint and detect its provider by exact hostname."""
     if "\\" in base_url or any(char.isspace() for char in base_url):
         raise ValueError("Invalid LLM base URL")
     parsed = urlsplit(base_url)
@@ -239,7 +240,7 @@ def _resolve_provider_route(environ: Mapping[str, str]) -> tuple[str, str]:
         base = environ.get(env_name, "").strip()
         if not base:
             continue
-        inferred = _provider_for_url(base) or owner
+        inferred = get_provider_for_base_url(base) or owner
         if configured and inferred != configured:
             return "custom", base
         return inferred, base

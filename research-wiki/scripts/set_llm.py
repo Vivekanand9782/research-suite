@@ -110,9 +110,11 @@ def main():
         updates["FILTER_MODEL"] = args.filter_model
 
     if args.base_url:
-        updates["LLM_BASE_URL"] = args.base_url
+        updates["LLM_BASE_URL"] = args.base_url.strip()
         if not args.provider:
-            updates["LLM_PROVIDER"] = "custom"
+            updates["LLM_PROVIDER"] = (
+                llm_config.get_provider_for_base_url(updates["LLM_BASE_URL"]) or "custom"
+            )
 
     key_name = None
     if args.keys:

@@ -211,6 +211,22 @@ def test_set_llm_cli_writes_only_selected_provider_key(root):
     assert "write-fixture" not in result.stdout
 
 
+@pytest.mark.parametrize("root", sorted({WORKSPACE_ROOT, REPO_ROOT}))
+def test_set_llm_base_url_alone_preserves_known_provider_keys(root):
+    result = subprocess.run(
+        [
+            sys.executable, str(root / "scripts" / "set_llm.py"),
+            "--no-save", "--base-url", "https://api.openai.com/v1",
+        ],
+        env={"LLM_PROVIDER": "openai", "OPENAI_API_KEY": "fixture"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "LLM_PROVIDER = openai" in result.stdout
+    assert "[NO KEYS FOUND IN ENV]" not in result.stdout
+
+
 def test_summarizer_ignores_legacy_hcnsec_keys_for_other_providers(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
