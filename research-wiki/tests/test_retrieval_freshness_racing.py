@@ -10,8 +10,13 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from rag_engine import RAGEngine
 from research_retrieval import FullTextSearch, INDEX_FILENAME, RAW_PASSAGE_INDEX_FILENAME
+
+
+pytestmark = pytest.mark.usefixtures("requires_passage_sqlite")
 
 
 def _write_corpus(tmp_path: Path, text: str = "AlphaToken original result sentence.") -> tuple[Path, Path]:
