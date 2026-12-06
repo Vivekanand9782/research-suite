@@ -119,9 +119,9 @@ def test_synthesis_provider_error_is_not_exported_as_a_result(command, tmp_path,
     assert not output.exists()
 
 
-@pytest.mark.parametrize("resolver_responds", [False, True])
+@pytest.mark.parametrize("resolver_status", [None, 404, 429, 503, "timeouts"])
 def test_download_distinguishes_offline_from_unavailable(
-    resolver_responds, offline_dns, tmp_path, monkeypatch
+    resolver_status, offline_dns, tmp_path, monkeypatch
 ):
     source = tmp_path / "papers.md"
     source.write_text("# Example\n\nDOI: https://doi.org/10.1234/example\n", encoding="utf-8")
@@ -132,13 +132,19 @@ def test_download_distinguishes_offline_from_unavailable(
     monkeypatch.setattr(
         sys, "argv", [str(MAIN_PATH), "download", str(source), "--download-only", "--output-dir", str(output)]
     )
-    if resolver_responds:
+    resolver_calls = []
+    if resolver_status is not None:
         original_send = requests.Session.send
 
         def send(session, request, **kwargs):
+            resolver_calls.append(request.url)
+            if resolver_status == "timeouts":
+                if request.url.startswith("https://api.crossref.org/"):
+                    raise requests.exceptions.ReadTimeout()
+                raise requests.exceptions.ConnectTimeout()
             if request.url.startswith("https://api.crossref.org/"):
                 response = requests.Response()
-                response.status_code = 404
+                response.status_code = resolver_status
                 return response
             return original_send(session, request, **kwargs)
 
@@ -151,9 +157,16 @@ def test_download_distinguishes_offline_from_unavailable(
     report = json.loads((tmp_path / "download_report.json").read_text())
     manifest = json.loads((output / "download_manifest.json").read_text())
     record, = manifest["papers"].values()
-    assert "api.openalex.org" in offline_dns
-    assert report["status"] == ("partial" if resolver_responds else "error")
-    assert record["status"] == ("unavailable" if resolver_responds else "error")
+    if resolver_status == "timeouts":
+        assert any(url.startswith("https://api.openalex.org/") for url in resolver_calls)
+    else:
+        assert "api.openalex.org" in offline_dns
+    if resolver_status is not None:
+        assert any(url.startswith("https://api.crossref.org/") for url in resolver_calls)
+    is_offline = resolver_status is None
+    assert report["status"] == ("error" if is_offline else "partial")
+    assert record["status"] == ("error" if is_offline else "unavailable")
+    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) == is_offline
 
 
 def test_enrich_forwards_documented_options(monkeypatch):

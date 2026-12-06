@@ -1,6 +1,9 @@
 import sys
 import types
 
+import pytest
+import requests
+
 import hybrid_discovery
 import s2_api
 import scholarly_search
@@ -221,6 +224,41 @@ class _FakeSession:
     def get(self, url, headers=None, timeout=None):
         self.calls += 1
         return _FakeResp(self.status)
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.ReadTimeout,
+    429,
+    503,
+])
+def test_s2_strict_connection_mode_still_retries_transient_failures(monkeypatch, failure):
+    keys = []
+
+    def get(url, headers, timeout):
+        keys.append(headers["x-api-key"])
+        if len(keys) == 1:
+            if not isinstance(failure, int):
+                raise failure()
+            return _FakeResp(failure)
+        return _FakeResp(200)
+
+    monkeypatch.setattr(s2_api.config, "SEMANTIC_SCHOLAR_API_KEYS", "k1,k2")
+    manager = s2_api.SemanticScholarKeyManager()
+    monkeypatch.setattr(s2_api, "_get_s2_session", lambda: types.SimpleNamespace(get=get))
+    sleeps = []
+    monkeypatch.setattr(s2_api.time, "sleep", sleeps.append)
+
+    result = manager.make_request(
+        "https://api.semanticscholar.org/x", max_retries=2, raise_on_connection_failure=True
+    )
+    assert result == {}
+    assert len(keys) == 2
+    if failure == 429:
+        assert keys[0] != keys[1]
+        assert not sleeps
+    else:
+        assert any(delay >= 1 for delay in sleeps)
 
 
 def test_s2_circuit_breaker_trips_and_fast_fails_during_cooldown(monkeypatch):
@@ -505,4 +543,3 @@ def test_hybrid_discovery_uses_configured_scholarly_max_results(monkeypatch):
     discovery._search_open_scholarly(["sample query"])
 
     assert captured_limits == [75]
-
