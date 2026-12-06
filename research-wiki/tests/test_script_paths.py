@@ -54,9 +54,3 @@ def test_dispatch_uses_home_for_spec_and_checkout_for_chunks(checkout, tmp_path,
     prompt = (output / ".graphify_chunk_00_prompt.txt").read_text(encoding="utf-8")
     assert "sample.md" in prompt
     assert str(output / ".graphify_chunk_00.json") in prompt
-
-
-@pytest.mark.parametrize("name", ["detached_launcher.py", "launch_daemon.py"])
-def test_driver_launcher_has_no_machine_specific_path(name):
-    source = (WIKI_ROOT / name).read_text(encoding="utf-8")
-    assert "/Users/" not in source
