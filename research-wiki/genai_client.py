@@ -146,7 +146,9 @@ def _reserve_request_slot() -> None:
 
 def _validate_model(model: str) -> str:
     candidate = model.strip()
-    if candidate not in _SUPPORTED_MODELS:
+    if candidate not in _SUPPORTED_MODELS and candidate not in (
+        llm_config.get_model(), llm_config.get_long_context_model(),
+    ):
         supported = ", ".join(sorted(_SUPPORTED_MODELS))
         raise GeneralComputeError(
             f"Unsupported General Compute model '{candidate}'. Supported models: {supported}."
@@ -159,25 +161,11 @@ def _get_general_compute_base_url() -> str:
 
 
 def _resolve_model(model: Optional[str] = None) -> str:
-    candidate = (
-        model
-        or os.environ.get("AEROLINK_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_MODEL")
-        or getattr(config, "GENERAL_COMPUTE_MODEL", None)
-        or getattr(config, "AI_MODEL", None)
-        or llm_config.get_model()
-    )
-    return _validate_model(str(candidate))
+    return _validate_model(model or llm_config.get_model())
 
 
 def _resolve_long_context_model() -> str:
-    candidate = (
-        os.environ.get("AEROLINK_LONG_CONTEXT_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL")
-        or getattr(config, "GENERAL_COMPUTE_LONG_CONTEXT_MODEL", None)
-        or llm_config.get_long_context_model()
-    )
-    return _validate_model(str(candidate))
+    return _validate_model(llm_config.get_long_context_model())
 
 
 def _get_http_session() -> requests.Session:

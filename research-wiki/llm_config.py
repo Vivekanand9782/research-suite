@@ -279,33 +279,30 @@ def get_chat_completions_url() -> str:
     return get_base_url("chat/completions")
 
 
+_PROVIDER_MODEL_PREFIXES = {
+    "aerolink": "AEROLINK",
+    "hcnsec": "HCN_SEC",
+    "general_compute": "GENERAL_COMPUTE",
+    "openai": "OPENAI",
+}
+
+
+def _get_provider_model_override(provider: str, setting: str) -> str | None:
+    prefix = _PROVIDER_MODEL_PREFIXES.get(provider)
+    return os.environ.get(f"{prefix}_{setting}") if prefix else None
+
+
 def get_model(default: str | None = None) -> str:
-    """Return the active master model name across the entire workspace.
-    
-    Resolution order:
-    1. LLM_MODEL
-    2. AEROLINK_MODEL
-    3. HCN_SEC_MODEL
-    4. GENERAL_COMPUTE_MODEL
-    5. RAG_MODEL
-    6. RESEARCH_AGENT_MODEL
-    7. AI_MODEL
-    8. OPENAI_MODEL
-    9. Provider preset default model
-    10. FALLBACK_MODEL ('claude-opus-5-thinking')
-    """
+    """Resolve the neutral override, active provider override, or preset model."""
     provider_name = get_provider()
     provider_default = PROVIDER_PRESETS.get(provider_name, {}).get("default_model", FALLBACK_MODEL)
 
     model = (
         os.environ.get("LLM_MODEL")
-        or os.environ.get("AEROLINK_MODEL")
-        or os.environ.get("HCN_SEC_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_MODEL")
+        or _get_provider_model_override(provider_name, "MODEL")
         or os.environ.get("RAG_MODEL")
         or os.environ.get("RESEARCH_AGENT_MODEL")
         or os.environ.get("AI_MODEL")
-        or os.environ.get("OPENAI_MODEL")
         or default
         or provider_default
         or FALLBACK_MODEL
@@ -321,9 +318,7 @@ def get_long_context_model(default: str | None = None) -> str:
 
     return (
         os.environ.get("LLM_LONG_CONTEXT_MODEL")
-        or os.environ.get("AEROLINK_LONG_CONTEXT_MODEL")
-        or os.environ.get("HCN_SEC_LONG_CONTEXT_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL")
+        or _get_provider_model_override(provider_name, "LONG_CONTEXT_MODEL")
         or default
         or provider_default
         or get_model()
@@ -335,7 +330,7 @@ def get_filter_model(default: str | None = None) -> str:
     return (
         os.environ.get("LLM_FILTER_MODEL")
         or os.environ.get("PAPER_AGENT_FILTERING_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_FILTER_MODEL")
+        or _get_provider_model_override(get_provider(), "FILTER_MODEL")
         or os.environ.get("FILTER_MODEL")
         or default
         or get_model()
@@ -346,7 +341,7 @@ def get_vision_model(default: str | None = None) -> str:
     """Return model used for multimodal / vision tasks."""
     return (
         os.environ.get("LLM_VISION_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_VISION_MODEL")
+        or _get_provider_model_override(get_provider(), "VISION_MODEL")
         or os.environ.get("VISION_MODEL")
         or default
         or get_model()

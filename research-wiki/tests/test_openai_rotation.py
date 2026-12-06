@@ -122,6 +122,19 @@ def test_environment_keys_are_bound_to_the_provider_endpoint():
     assert kwargs["headers"]["Authorization"] == "Bearer openai-fixture"
 
 
+def test_openai_client_resolves_its_model_instead_of_general_compute_aliases():
+    env = {
+        "LLM_PROVIDER": "openai",
+        "GENERAL_COMPUTE_MODEL": "minimax-m2.7",
+        "GENERAL_COMPUTE_LONG_CONTEXT_MODEL": "minimax-m2.7",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        assert gc._resolve_model() == "gpt-4o"
+        assert gc._resolve_long_context_model() == "gpt-4o"
+        with patch.dict(os.environ, {"LLM_MODEL": "neutral-model"}):
+            assert gc._resolve_model() == "neutral-model"
+
+
 def test_healthy_requests_round_robin_across_three_keys():
     manager = gc.RotatingOpenAIClient(["key1", "key2", "key3"])
     session = FakeSession([completion(str(i)) for i in range(4)])

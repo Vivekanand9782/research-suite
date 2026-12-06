@@ -140,6 +140,36 @@ def test_provider_preset_switching():
         assert llm_config.get_model() == "deepseek-chat"
 
 
+@pytest.mark.parametrize("provider, default, own_var", [
+    ("openai", "gpt-4o", "OPENAI_MODEL"),
+    ("general_compute", "minimax-m2.7", "GENERAL_COMPUTE_MODEL"),
+    ("hcnsec", "kat-coder-pro-v2.5", "HCN_SEC_MODEL"),
+    ("deepseek", "deepseek-chat", None),
+])
+def test_models_only_use_active_provider_aliases(provider, default, own_var):
+    env = dict.fromkeys(
+        {"OPENAI_MODEL", "GENERAL_COMPUTE_MODEL", "HCN_SEC_MODEL", "AEROLINK_MODEL"} - {own_var},
+        "foreign-model",
+    )
+    env.update(
+        LLM_PROVIDER=provider,
+        GENERAL_COMPUTE_LONG_CONTEXT_MODEL="compute-long",
+        GENERAL_COMPUTE_FILTER_MODEL="compute-filter",
+        GENERAL_COMPUTE_VISION_MODEL="compute-vision",
+    )
+    with patch.dict(os.environ, env, clear=True):
+        assert llm_config.get_model() == default
+        if provider != "general_compute":
+            assert llm_config.get_long_context_model() == default
+            assert llm_config.get_filter_model() == default
+            assert llm_config.get_vision_model() == default
+        if own_var:
+            with patch.dict(os.environ, {own_var: "own-model"}):
+                assert llm_config.get_model() == "own-model"
+                with patch.dict(os.environ, {"LLM_MODEL": "neutral-model"}):
+                    assert llm_config.get_model() == "neutral-model"
+
+
 def test_arbitrary_new_model_works_dynamically():
     custom_model = "my-custom-org/finetuned-bio-model-v1"
     assert llm_config.is_supported_model(custom_model) is True
