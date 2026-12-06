@@ -13,6 +13,7 @@ import pytest
 import requests
 
 import genai_client as gc
+from pdf_extractor import ResearchPaperExtractor
 
 
 
@@ -133,6 +134,28 @@ def test_openai_client_resolves_its_model_instead_of_general_compute_aliases():
         assert gc._resolve_long_context_model() == "gpt-4o"
         with patch.dict(os.environ, {"LLM_MODEL": "neutral-model"}):
             assert gc._resolve_model() == "neutral-model"
+
+
+def test_seed_page_uses_configured_filter_model_outside_registry():
+    model = "provider-specific-filter"
+    env = {
+        "LLM_PROVIDER": "general_compute",
+        "GENERAL_COMPUTE_FILTER_MODEL": model,
+        "GENERAL_COMPUTE_API_KEYS": "fixture",
+    }
+    session = FakeSession([completion("A factual definition.")])
+    extractor = ResearchPaperExtractor.__new__(ResearchPaperExtractor)
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch.object(gc.config, "FILTER_MODEL", gc.llm_config.get_filter_model()),
+        patch.object(gc, "openai_rotating_client", gc.RotatingOpenAIClient()),
+        patch.object(gc, "_get_http_session", return_value=session),
+    ):
+        page = extractor._generate_seed_page(
+            "Trait", "Concept", "This source describes a measured plant trait. " * 3, "Paper", "2026-01-01",
+        )
+    assert "A factual definition." in page
+    assert session.calls[0][1]["json"]["model"] == model
 
 
 def test_healthy_requests_round_robin_across_three_keys():
