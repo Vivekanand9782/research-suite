@@ -59,6 +59,9 @@ from async_utils import (
 )
 
 _MAX_URL_CANDIDATES = _int_env("PAPER_AGENT_MAX_URL_CANDIDATES", 4)
+DOWNLOAD_NETWORK_ERROR = (
+    "Network error: could not reach multiple PDF resolvers; check your network and DNS settings."
+)
 
 from ssrf_policy import (
     UnsafeURLError,
@@ -2422,15 +2425,29 @@ def download_pdf(entry, output_path):
         _download_state, "candidate_tracking_active", False
     )
     previous_attempted = getattr(_download_state, "attempted_urls", None)
+    previous_failures = getattr(_download_state, "connection_failures", None)
+    previous_response = getattr(_download_state, "resolver_responded", False)
     _download_state.candidate_tracking_active = True
     _download_state.attempted_urls = set()
+    _download_state.connection_failures = set()
+    _download_state.resolver_responded = False
     try:
-        return _download_pdf_impl(entry, output_path)
+        success, result = _download_pdf_impl(entry, output_path)
+        if (
+            not success
+            and not _current_download_software_error()
+            and not _download_state.resolver_responded
+            and len(_download_state.connection_failures) >= 2
+        ):
+            return False, DOWNLOAD_NETWORK_ERROR
+        return success, result
     finally:
         _download_state.candidate_tracking_active = previous_active
         _download_state.attempted_urls = (
             previous_attempted if previous_attempted is not None else set()
         )
+        _download_state.connection_failures = previous_failures
+        _download_state.resolver_responded = previous_response
 
 
 def _download_pdf_impl(entry, output_path):
@@ -3281,7 +3298,7 @@ def _run_download_locked(
             downloaded += 1
             source_counts[result_text] = source_counts.get(result_text, 0) + 1
             successful_entries.append((entry, installed_path))
-        elif result_text.startswith(error_prefixes):
+        elif result_text == DOWNLOAD_NETWORK_ERROR or result_text.startswith(error_prefixes):
             manifest_status = "error"
             outcome = "ERROR"
             software_errors += 1
@@ -3409,7 +3426,7 @@ def _run_download_locked(
     _safe_print(
         f"\n[+] Acquisition outcome: {downloaded} downloaded, "
         f"{unavailable} unavailable after legal/open resolvers, "
-        f"{software_errors} software errors, {already} already present, "
+        f"{software_errors} errors, {already} already present, "
         f"{cached_unavailable} current-policy unavailable records cached."
     )
     _safe_print(f"[+] Download report: {report_path}")

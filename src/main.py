@@ -21,6 +21,8 @@ os.environ["GRPC_ENABLE_FORK_SUPPORT"] = "False"
 # Add current directory to path so we can import modules
 sys.path.append(os.path.dirname(__file__))
 
+from network_failures import NetworkUnavailable
+
 if __package__:
     from . import enricher
     from . import parser as paper_parser
@@ -813,6 +815,8 @@ def main():
             entries = paper_parser.parse_md_entries(download_input)
             ingest_code = _ingest_downloaded_entries(entries, result)
         if int(result.get("errors", 0)) > 0:
+            if paper_parser.DOWNLOAD_NETWORK_ERROR in result.get("failure_reasons", {}):
+                raise SystemExit(f"download: {paper_parser.DOWNLOAD_NETWORK_ERROR}")
             raise SystemExit(1)
         if ingest_code:
             raise SystemExit(ingest_code)
@@ -849,21 +853,24 @@ def main():
             max_workers=args.workers, **contact_options
         )
 
-        ranked_papers, metadata = discovery.run_discovery(
-            keywords,
-            output_dir=args.output_dir,
-            stage1_threshold=args.stage1_threshold,
-            stage2_num_related=args.stage2_num_related,
-            final_threshold=args.final_threshold,
-            include_citations=not args.no_citations,
-            non_interactive=getattr(args, "yes", False),
-            run_synthesis=getattr(args, "synthesize", False),
-            paper_search_mcp_enabled=(
-                config.PAPER_SEARCH_MCP_DISCOVERY_ENABLED
-                and not args.no_paper_search_mcp
-            ),
-            paper_search_mcp_sources=args.paper_search_sources,
-        )
+        try:
+            ranked_papers, metadata = discovery.run_discovery(
+                keywords,
+                output_dir=args.output_dir,
+                stage1_threshold=args.stage1_threshold,
+                stage2_num_related=args.stage2_num_related,
+                final_threshold=args.final_threshold,
+                include_citations=not args.no_citations,
+                non_interactive=getattr(args, "yes", False),
+                run_synthesis=getattr(args, "synthesize", False),
+                paper_search_mcp_enabled=(
+                    config.PAPER_SEARCH_MCP_DISCOVERY_ENABLED
+                    and not args.no_paper_search_mcp
+                ),
+                paper_search_mcp_sources=args.paper_search_sources,
+            )
+        except NetworkUnavailable as exc:
+            raise SystemExit(f"scrape-hybrid: {exc}") from None
 
         if not ranked_papers:
             print("[!] No papers found. Exiting.")
@@ -1076,8 +1083,13 @@ def main():
 
     elif args.command == "asta":
         import asta_adapter
+        from genai_client import GeneralComputeError
+
         mode_val = None if args.mode == "auto" else args.mode
-        result = asta_adapter.run_asta_workflow(args.query, mode=mode_val)
+        try:
+            result = asta_adapter.run_asta_workflow(args.query, mode=mode_val)
+        except (NetworkUnavailable, GeneralComputeError) as exc:
+            raise SystemExit(f"asta: {exc}") from None
         print("\n" + "=" * 80)
         print(" ASTA SCIENCE AGENTS RESULT")
         print("=" * 80 + "\n")
@@ -1090,7 +1102,12 @@ def main():
 
     elif args.command == "feynman":
         import feynman_adapter
-        result = feynman_adapter.run_feynman_workflow(args.query)
+        from genai_client import GeneralComputeError
+
+        try:
+            result = feynman_adapter.run_feynman_workflow(args.query)
+        except (NetworkUnavailable, GeneralComputeError) as exc:
+            raise SystemExit(f"feynman: {exc}") from None
         print("\n" + "=" * 80)
         print(" FEYNMAN RESEARCH ANALYSIS")
         print("=" * 80 + "\n")
