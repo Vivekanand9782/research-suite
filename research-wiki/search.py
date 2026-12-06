@@ -7,6 +7,7 @@ historical ``FullTextSearch``/``SearchResult`` imports and command-line entrypoi
 from __future__ import annotations
 
 import argparse
+import sys
 
 from research_retrieval import (
     DOC_TYPES,
@@ -14,6 +15,7 @@ from research_retrieval import (
     SEARCH_MODES,
     FullTextSearch,
     SearchResult,
+    UnsupportedSQLiteVersion,
 )
 
 
@@ -73,7 +75,7 @@ class SearchCLI:
                 print(f"  {key}: {value}")
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Search the ResearchWiki evidence corpus")
     parser.add_argument("query", nargs="+", help="Research query")
     parser.add_argument("--wiki", default="wiki", help="Wiki root (default: wiki)")
@@ -86,7 +88,11 @@ def main() -> None:
     parser.add_argument("--rebuild", action="store_true")
     args = parser.parse_args()
 
-    cli = SearchCLI(args.wiki)
+    try:
+        cli = SearchCLI(args.wiki)
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     if args.rebuild:
         cli.search.build_index()
     cli.run(
@@ -98,10 +104,11 @@ def main() -> None:
         include_stubs=args.include_stubs,
         exhaustive=args.exhaustive,
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
 
 
 __all__ = [

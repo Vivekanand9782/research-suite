@@ -23,6 +23,8 @@ import subprocess
 import sys
 import pathlib
 
+from research_retrieval import FullTextSearch, UnsupportedSQLiteVersion, require_passage_sqlite
+
 RW = pathlib.Path(__file__).resolve().parent
 SRC = RW / "wiki" / "sources" / "uncategorized"
 SRC_ROOT = RW / "wiki" / "sources"
@@ -195,8 +197,6 @@ def step4_search():
     The historical CLI required a positional query, so invoking ``search.py``
     without arguments made reconciliation abort before manifest/state updates.
     """
-    from research_retrieval import FullTextSearch
-
     FullTextSearch(wiki_folder=str(RW / "wiki")).build_index()
 
 
@@ -263,6 +263,12 @@ def report():
 
 
 def main():
+    try:
+        require_passage_sqlite()
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
     import pipeline_state as ps
     with ps.pipeline_job_lock():
         _main_unlocked()

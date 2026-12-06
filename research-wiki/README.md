@@ -3,7 +3,7 @@
 [![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue.svg)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-700%20passed-success.svg)](tests/)
 [![License: All Rights Reserved](https://img.shields.io/badge/License-All%20Rights%20Reserved-red.svg)](LICENSE)
-[![CI](https://github.com/Vivekanand9782/paper-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/paper-downloader/actions)
+[![CI](https://github.com/Vivekanand9782/research-suite/actions/workflows/ci.yml/badge.svg)](https://github.com/Vivekanand9782/research-suite/actions)
 
 Research Wiki is the local RAG component in the Paper Agent repository. It ingests academic PDFs, generates structured 15-section Obsidian vaults with bidirectional `[[wikilinks]]`, provides SQLite FTS5/BM25 retrieval with Section-Aware MMR, and executes multi-hop citation graph reasoning.
 
@@ -42,9 +42,28 @@ Research Wiki is the local RAG component in the Paper Agent repository. It inges
 
 ### 1. Installation
 
+Research Wiki search requires **SQLite 3.43.0 or newer** for the FTS5 `contentless_delete`
+option used by the raw passage index. Check the SQLite version used by the Python
+interpreter in your environment; the version of the standalone `sqlite3` command
+doesn't determine what Python uses:
+
 ```bash
-git clone https://github.com/Vivekanand9782/paper-downloader.git
-cd paper-downloader
+python -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
+If the version is too old, use a Python build linked to a newer SQLite. For example,
+with [uv](https://docs.astral.sh/uv/), replace the virtual environment creation and
+activation commands below with:
+
+```bash
+uv venv --seed --managed-python --python 3.12 .venv
+source .venv/bin/activate
+python -c "import sqlite3; print(sqlite3.sqlite_version)"
+```
+
+```bash
+git clone https://github.com/Vivekanand9782/research-suite.git
+cd research-suite
 
 # Create and activate virtual environment
 python3 -m venv venv
@@ -309,7 +328,8 @@ prefilter below and restores the unconditional phrase regex), and
 `mode=evidence` is the preferred mode for research-paper drafting because it searches exact
 passages through the persistent local raw-paper index while retaining line-level provenance. It
 does not claim literature-wide exhaustiveness: `--exhaustive` means all positive matches in this
-indexed corpus only. If SQLite FTS5 is unavailable or the index cannot be built, the engine falls
+indexed corpus only. Search rejects SQLite versions older than 3.43.0 at startup. On a
+supported version, if FTS5 is unavailable or the index cannot be built, the engine falls
 back to the legacy full raw-paper scan. Results must still be screened for study design,
 biological role, and evidence strength.
 
@@ -418,7 +438,8 @@ This is the canonical workflow for normal ingestion and recovery runs. Run every
 ### Step 1 — Enter the project and load configuration
 
 ```bash
-cd /Users/vivekanandsirohi/Desktop/antigravity/research-wiki
+# From the repository root:
+cd research-wiki
 source ../.venv/bin/activate  # omit if the environment is already active
 ```
 

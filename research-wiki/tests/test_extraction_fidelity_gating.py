@@ -166,6 +166,7 @@ def isolated_fidelity_corpus(tmp_path, monkeypatch):
     CorpusIdentityGate.reset()
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_raw_passage_index_version_4_and_split_passages_behavior(isolated_fidelity_corpus):
     assert RAW_PASSAGE_INDEX_VERSION == 4
     tmp_path, wiki, raw_dir = isolated_fidelity_corpus
@@ -217,6 +218,7 @@ def test_raw_passage_index_version_4_and_split_passages_behavior(isolated_fideli
         fts._close_raw_index()
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_full_text_search_policy_strict_vs_annotate_and_wiki_tools_agent(isolated_fidelity_corpus, monkeypatch):
     tmp_path, wiki, _ = isolated_fidelity_corpus
     fts = FullTextSearch(str(wiki))
@@ -325,6 +327,7 @@ def test_research_agent_verifier_blocks_unresolved_and_strict_low_fidelity_chunk
     assert rep_blocked_p2.ok is False
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_rag_engine_retrieve_verify_and_backfill_enforce_fidelity(isolated_fidelity_corpus, monkeypatch):
     _, wiki, _ = isolated_fidelity_corpus
     engine = rag_engine.RAGEngine(wiki_folder=str(wiki))
