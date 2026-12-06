@@ -9,7 +9,7 @@
 #   3. Write unbuffered live output to a discovery.log for each theme.
 #   4. After discovery finishes, download PDFs serially by theme, with internal
 #      downloader workers, to avoid races in the shared destination.
-#   5. Never invoke ASTA or Feynman synthesis; PDF downloads ingest into
+#   5. Never invoke ASTA synthesis; PDF downloads ingest into
 #      Research Wiki unless DOWNLOAD_ONLY=1.
 #
 # Run after other six-key Paper Agent jobs have finished:
