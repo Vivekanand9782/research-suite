@@ -2336,7 +2336,7 @@ def fetch_pdf_via_tinyfish_search(title, output_path):
         return False, None
     finally:
         if reachability is not None:
-            if reachability.responded:
+            if reachability.search_succeeded:
                 _download_state.resolver_responded = True
             if reachability.unreachable_provider:
                 failures.add("api.search.tinyfish.ai")

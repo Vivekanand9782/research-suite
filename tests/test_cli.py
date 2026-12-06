@@ -216,9 +216,9 @@ def test_title_only_offline_download_is_not_cached_as_unavailable(
     assert record["attempt_count"] == 2
 
 
-@pytest.mark.parametrize("tinyfish_responds", [False, True])
+@pytest.mark.parametrize("tinyfish_status", [None, 200, 401])
 def test_title_only_download_counts_tinyfish_reachability(
-    tinyfish_responds, offline_dns, tmp_path, monkeypatch
+    tinyfish_status, offline_dns, tmp_path, monkeypatch
 ):
     source = tmp_path / "papers.md"
     source.write_text("## Example paper about soil carbon\n", encoding="utf-8")
@@ -234,14 +234,14 @@ def test_title_only_download_counts_tinyfish_reachability(
 
     def tinyfish_get(url, **kwargs):
         tinyfish_calls.append(url)
-        if not tinyfish_responds:
+        if tinyfish_status is None:
             raise requests.ConnectionError(socket.gaierror(socket.EAI_AGAIN, "DNS unavailable"))
-        return types.SimpleNamespace(status_code=200, json=lambda: {"results": []})
+        return types.SimpleNamespace(
+            status_code=tinyfish_status, json=lambda: {"results": []}, text="Unauthorized",
+        )
 
     monkeypatch.setattr(tinyfish_adapter.requests, "get", tinyfish_get)
-    if tinyfish_responds:
-        paper_main.main()
-    else:
+    if tinyfish_status is None:
         # Only one DOI resolver has a hard failure, so TinyFish must count as the second.
         original_urlopen = urllib.request.urlopen
 
@@ -251,14 +251,25 @@ def test_title_only_download_counts_tinyfish_reachability(
             raise TimeoutError("title resolver timed out")
 
         monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    tinyfish_succeeded = tinyfish_status == 200
+    if tinyfish_succeeded:
+        paper_main.main()
+    else:
         with pytest.raises(SystemExit, match="download: Network error"):
             paper_main.main()
 
     report = json.loads((tmp_path / "download_report.json").read_text())
     assert tinyfish_calls == ["https://api.search.tinyfish.ai"]
     assert "api.crossref.org" in offline_dns
-    assert report["status"] == ("partial" if tinyfish_responds else "error")
-    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) != tinyfish_responds
+    if tinyfish_status == 401:
+        assert {"api.crossref.org", "api.semanticscholar.org", "api.openalex.org"} <= set(offline_dns)
+    assert report["status"] == ("partial" if tinyfish_succeeded else "error")
+    assert (paper_main.paper_parser.DOWNLOAD_NETWORK_ERROR in report["failure_reasons"]) != tinyfish_succeeded
+    record, = json.loads((output / "download_manifest.json").read_text())["papers"].values()
+    assert record["status"] == ("unavailable" if tinyfish_succeeded else "error")
+    if not tinyfish_succeeded:
+        assert "resolver_policy_version" not in record
 
 
 def test_enrich_forwards_documented_options(monkeypatch):
