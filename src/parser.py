@@ -21,7 +21,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
 import config
-from network_failures import is_connection_failure
+from network_failures import SearchReachability, is_connection_failure
 from paper_utils import normalize_doi, normalize_title, stable_paper_key
 
 # Subsystem modules
@@ -2323,14 +2323,23 @@ def fetch_pdf_via_tinyfish_search(title, output_path):
         from tinyfish_adapter import search_research_papers
     except ImportError:
         return False, None
+    failures = getattr(_download_state, "connection_failures", None)
+    reachability = SearchReachability() if failures is not None else None
+    connection_options = {"reachability": reachability} if reachability is not None else {}
     try:
         with _bounded_slot(_TITLE_LOOKUP_SEMAPHORE):
             _raise_if_cancelled()
-            results = search_research_papers(title) or []
+            results = search_research_papers(title, **connection_options) or []
     except _DownloadCancelled:
         raise
     except Exception:
         return False, None
+    finally:
+        if reachability is not None:
+            if reachability.responded:
+                _download_state.resolver_responded = True
+            if reachability.unreachable_provider:
+                failures.add("api.search.tinyfish.ai")
     candidates = []
     for item in results[:8]:
         if not isinstance(item, dict):
