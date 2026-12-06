@@ -102,6 +102,26 @@ def test_single_key_fallback_and_legacy_credentials_are_ignored():
         assert gc.RotatingOpenAIClient().keys == []
 
 
+def test_environment_keys_are_bound_to_the_provider_endpoint():
+    settings = {
+        "LLM_PROVIDER": "openai",
+        "HCN_SEC_BASE_URL": "https://api.hcnsec.cn/v1",
+        "HCN_SEC_API_KEYS": "hcnsec-fixture",
+    }
+    with patch.dict(os.environ, settings, clear=True):
+        assert gc.RotatingOpenAIClient().keys == []
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "openai-fixture"}):
+            manager = gc.RotatingOpenAIClient()
+
+    session = FakeSession([completion()])
+    with patch.dict(os.environ, {"LLM_PROVIDER": "deepseek"}, clear=True):
+        run_with(manager, session, retries=1)
+
+    url, kwargs = session.calls[0]
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer openai-fixture"
+
+
 def test_healthy_requests_round_robin_across_three_keys():
     manager = gc.RotatingOpenAIClient(["key1", "key2", "key3"])
     session = FakeSession([completion(str(i)) for i in range(4)])

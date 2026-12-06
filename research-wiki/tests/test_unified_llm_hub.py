@@ -29,6 +29,73 @@ if str(WORKSPACE_ROOT) not in sys.path:
 import llm_config
 
 
+@pytest.mark.parametrize(
+    ("provider", "own_names"),
+    [
+        ("general_compute", ("GENERAL_COMPUTE_API_KEYS", "GENERAL_COMPUTE_API_KEY")),
+        ("hcnsec", ("HCN_SEC_API_KEYS", "HCN_SEC_API_KEY", "HCNSEC_KEYS")),
+        ("openai", ("OPENAI_API_KEY", "OPENAI_API_KEYS")),
+        ("deepseek", ("DEEPSEEK_API_KEY", "DEEPSEEK_API_KEYS")),
+        ("groq", ("GROQ_API_KEY", "GROQ_API_KEYS")),
+        ("ollama", ("OLLAMA_API_KEY",)),
+        ("apinex", ("APINEX_API_KEY",)),
+        ("bluesminds", ("BLUESMINDS_API_KEY", "BLUESMINDS_API_KEYS")),
+        ("justwoker", ("JUSTWOKER_API_KEY",)),
+        ("custom", ()),
+        ("unlisted", ()),
+    ],
+)
+def test_provider_keys_never_fall_back_to_another_preset(provider, own_names):
+    vendor_names = {
+        name
+        for preset in llm_config.PROVIDER_PRESETS.values()
+        for name in preset["env_key_names"]
+        if name not in {"LLM_API_KEY", "LLM_API_KEYS"}
+    } | {"AEROLINK_API_KEYS"}
+    env = dict.fromkeys(vendor_names - set(own_names), "foreign-fixture")
+    env["LLM_PROVIDER"] = provider
+    with patch.dict(os.environ, env, clear=True):
+        assert llm_config.get_api_keys() == []
+        for name in own_names:
+            with patch.dict(os.environ, {name: "own-a;own-b"}):
+                assert llm_config.get_api_keys() == ["own-a", "own-b"]
+        for name in llm_config.get_api_key_names(provider):
+            if name in {"LLM_API_KEY", "LLM_API_KEYS"}:
+                with patch.dict(os.environ, {name: "generic-fixture"}):
+                    assert llm_config.get_api_keys() == ["generic-fixture"]
+
+
+@pytest.mark.parametrize(
+    ("env", "endpoint", "keys"),
+    [
+        ({}, "https://ci.invalid/v1/chat/completions", ["compute-fixture"]),
+        ({"LLM_PROVIDER": "deepseek"}, "https://api.deepseek.com/v1/chat/completions", ["deepseek-fixture"]),
+        ({"LLM_PROVIDER": "deepseek", "LLM_BASE_URL": "https://api.openai.com/v1"},
+         "https://api.openai.com/v1/chat/completions", []),
+        ({"LLM_BASE_URL": "https://api.deepseek.com.other.invalid/v1"},
+         "https://api.deepseek.com.other.invalid/v1/chat/completions", []),
+        ({"GENERAL_COMPUTE_BASE_URL": "https://api.openai.com/v1"},
+         "https://api.openai.com/v1/chat/completions", ["openai-fixture"]),
+    ],
+)
+def test_request_credentials_match_endpoint(env, endpoint, keys):
+    defaults = {
+        "GENERAL_COMPUTE_BASE_URL": "https://ci.invalid/v1",
+        "GENERAL_COMPUTE_API_KEYS": "compute-fixture",
+        "DEEPSEEK_API_KEY": "deepseek-fixture",
+        "OPENAI_API_KEY": "openai-fixture",
+    }
+    with patch.dict(os.environ, {**defaults, **env}, clear=True):
+        assert llm_config.get_request_credentials() == (endpoint, keys)
+
+
+def test_ambiguous_base_url_is_rejected_before_selecting_credentials():
+    env = {"LLM_BASE_URL": r"https://proxy.invalid\@api.openai.com/v1", "OPENAI_API_KEY": "openai-fixture"}
+    with patch.dict(os.environ, env, clear=True):
+        with pytest.raises(ValueError, match="Invalid LLM base URL"):
+            llm_config.get_request_credentials()
+
+
 def test_default_model_and_provider_resolution():
     with patch.dict(os.environ, {}, clear=True):
         assert llm_config.get_provider() == "general_compute"
@@ -76,6 +143,38 @@ def test_set_llm_cli_show_json():
     assert "provider" in data
     assert "base_url" in data
     assert "chat_completions_url" in data
+
+
+@pytest.mark.parametrize("root", sorted({WORKSPACE_ROOT, REPO_ROOT}))
+def test_set_llm_cli_writes_only_selected_provider_key(root):
+    result = subprocess.run(
+        [
+            sys.executable, str(root / "scripts" / "set_llm.py"),
+            "--no-save", "--provider", "deepseek", "--keys", "write-fixture",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    updates = [line.strip() for line in result.stdout.splitlines() if " = " in line]
+    assert [line for line in updates if "_KEY" in line] == ["DEEPSEEK_API_KEY = [redacted]"]
+    assert "write-fixture" not in result.stdout
+
+
+def test_summarizer_ignores_legacy_hcnsec_keys_for_other_providers(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    import summarize_pipeline
+
+    worklist = tmp_path / "worklist.json"
+    worklist.write_text("{}")
+    monkeypatch.setattr(summarize_pipeline, "WORKLIST_PATH", worklist)
+    monkeypatch.setattr(summarize_pipeline, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(summarize_pipeline, "build_queue", lambda *args: [{"stem": "paper"}])
+    env = {"LLM_PROVIDER": "deepseek", "HCNSEC_KEYS": "legacy-fixture"}
+    with patch.dict(os.environ, env, clear=True):
+        with pytest.raises(RuntimeError, match="No API keys configured for the active LLM provider"):
+            summarize_pipeline.run_batch(SimpleNamespace(topic=[], limit=None))
 
 
 def test_propagation_to_subproject_configs():

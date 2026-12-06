@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 from unittest.mock import patch
 
@@ -29,6 +30,28 @@ class FakeSession:
     def post(self, url, **kwargs):
         self.calls.append((url, kwargs))
         return self.responses.pop(0)
+
+
+def test_environment_keys_are_bound_to_the_provider_endpoint(monkeypatch):
+    settings = {
+        "LLM_PROVIDER": "deepseek",
+        "GENERAL_COMPUTE_BASE_URL": "https://ci.invalid/v1",
+        "GENERAL_COMPUTE_API_KEYS": "compute-fixture",
+    }
+    with patch.dict(os.environ, settings, clear=True):
+        assert genai_client.RotatingOpenAIClient().api_keys == []
+        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "deepseek-fixture"}):
+            manager = genai_client.RotatingOpenAIClient()
+
+    session = FakeSession([FakeResponse(payload={"choices": [{"message": {"content": "ok"}}]})])
+    monkeypatch.setattr(genai_client, "openai_rotating_client", manager)
+    monkeypatch.setattr(genai_client, "_get_http_session", lambda: session)
+    with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
+        genai_client.generate_content_with_retry("minimax-m2.7", "prompt", retries=1)
+
+    url, kwargs = session.calls[0]
+    assert url == "https://api.deepseek.com/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer deepseek-fixture"
 
 
 def _configure(monkeypatch, session, *, retries="4"):
@@ -335,4 +358,3 @@ def test_thinking_config_merges_template_options_and_preserves_precedence(monkey
         "from_call": True,
         "enable_thinking": False,
     }
-

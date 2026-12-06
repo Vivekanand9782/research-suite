@@ -90,10 +90,6 @@ def main():
         base_url = args.base_url or preset.get("base_url", "")
         if base_url:
             updates["LLM_BASE_URL"] = base_url
-            updates["GENERAL_COMPUTE_BASE_URL"] = base_url
-            updates["AEROLINK_BASE_URL"] = base_url
-            updates["HCN_SEC_BASE_URL"] = base_url
-            updates["OPENAI_API_BASE"] = base_url
         if not args.model and "default_model" in preset:
             updates["LLM_MODEL"] = preset["default_model"]
             updates["GENERAL_COMPUTE_MODEL"] = preset["default_model"]
@@ -123,17 +119,14 @@ def main():
 
     if args.base_url:
         updates["LLM_BASE_URL"] = args.base_url
-        updates["GENERAL_COMPUTE_BASE_URL"] = args.base_url
-        updates["AEROLINK_BASE_URL"] = args.base_url
-        updates["HCN_SEC_BASE_URL"] = args.base_url
-        updates["OPENAI_API_BASE"] = args.base_url
+        if not args.provider:
+            updates["LLM_PROVIDER"] = "custom"
 
+    key_name = None
     if args.keys:
-        updates["LLM_API_KEYS"] = args.keys
-        updates["GENERAL_COMPUTE_API_KEYS"] = args.keys
-        updates["AEROLINK_API_KEYS"] = args.keys
-        updates["HCN_SEC_API_KEYS"] = args.keys
-        updates["JUSTWOKER_API_KEY"] = args.keys.split(",")[0]
+        provider = llm_config.get_provider({**llm_config.os.environ, **updates})
+        key_name = llm_config.get_api_key_names(provider)[0]
+        updates[key_name] = args.keys
 
     if updates:
         if not args.no_save:
@@ -145,7 +138,7 @@ def main():
             print("✅ Applied in-memory configuration (not saved to .env):")
 
         for k, v in updates.items():
-            print(f"   {k} = {v}")
+            print(f"   {k} = {'[redacted]' if k == key_name else v}")
         print()
 
     print_status()

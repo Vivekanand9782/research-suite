@@ -10,7 +10,7 @@ output, not to a chain-of-thought blob.
 
 Usage:
     # 1) Set keys in env (comma-separated):
-    export HCNSEC_KEYS="sk-1,sk-2,sk-3,sk-4"
+    export LLM_PROVIDER=hcnsec HCNSEC_KEYS="sk-1,sk-2,sk-3,sk-4"
 
     # 2) Run a dry-run wave on 3 papers:
     python3 summarize_pipeline.py --limit 3 --dry-run
@@ -302,7 +302,7 @@ def build_queue(wl: list[dict], topics: list[str] | None = None) -> list[dict]:
 
 
 def summarize_call(client: httpx.Client, key: str, paper_text: str,
-                   extra_messages: list[dict] | None = None) -> dict | None:
+                   extra_messages: list[dict] | None = None, *, endpoint_url: str) -> dict | None:
     # Put the spec in the user message and the strict-output directive in system.
     # This leaves the largest possible budget for the actual JSON.
     system = (
@@ -319,7 +319,6 @@ def summarize_call(client: httpx.Client, key: str, paper_text: str,
         messages.extend(extra_messages)
     chosen_model = os.environ.get("SUMMARIZE_PIPELINE_MODEL") or (llm_config.get_model() if llm_config else "minimax-m2.7")
     max_output = llm_config.get_max_output_tokens(chosen_model) if llm_config else 128000
-    endpoint_url = llm_config.get_chat_completions_url() if llm_config else (os.environ.get("GENERAL_COMPUTE_BASE_URL", "https://api.generalcompute.com/v1").rstrip("/") + "/chat/completions")
     payload = {
         "model": chosen_model,
         "max_tokens": max_output,
@@ -367,7 +366,8 @@ def summarize_call(client: httpx.Client, key: str, paper_text: str,
 
 
 def corrective_call(client: httpx.Client, key: str, paper_text: str, obj: dict,
-                    fn_count: int, words: int, min_fns: int, min_words: int) -> dict | None:
+                    fn_count: int, words: int, min_fns: int, min_words: int, *,
+                    endpoint_url: str) -> dict | None:
     """One follow-up turn handing the model its own JSON and demanding the
     missing footnotes / depth. Returns the corrected object or None."""
     fix_msg = (
@@ -387,13 +387,14 @@ def corrective_call(client: httpx.Client, key: str, paper_text: str, obj: dict,
         {"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)},
         {"role": "user", "content": fix_msg},
     ]
-    return summarize_call(client, key, paper_text, extra_messages=extra)
+    return summarize_call(client, key, paper_text, extra_messages=extra, endpoint_url=endpoint_url)
 
 
 # ------------------------------------------------------------------
 # Worker
 # ------------------------------------------------------------------
-def worker(papers: list[dict], keys: list[str], idx_offset: int, barrier: list[int]) -> list[dict]:
+def worker(papers: list[dict], keys: list[str], idx_offset: int, barrier: list[int],
+           endpoint_url: str) -> list[dict]:
     """Process an ordered slice of papers. Returns list of results dicts."""
     results: list[dict] = []
     client = httpx.Client(timeout=httpx.Timeout(120.0, connect=15.0))
@@ -411,7 +412,7 @@ def worker(papers: list[dict], keys: list[str], idx_offset: int, barrier: list[i
             try:
                 # Key rotation: distribute load across keys, with attempt offset
                 key = keys[(i + idx_offset * 7 + attempt * 2) % len(keys)]
-                obj = summarize_call(client, key, paper_text)
+                obj = summarize_call(client, key, paper_text, endpoint_url=endpoint_url)
                 if not isinstance(obj, dict) or "sections" not in obj or "frontmatter" not in obj:
                     raise ValueError("missing sections/frontmatter")
                 # Quality gate before write: one corrective follow-up if short
@@ -421,7 +422,8 @@ def worker(papers: list[dict], keys: list[str], idx_offset: int, barrier: list[i
                 if fn_count < min_fns or words < min_words:
                     try:
                         fixed = corrective_call(client, key, paper_text, obj,
-                                                fn_count, words, min_fns, min_words)
+                                                fn_count, words, min_fns, min_words,
+                                                endpoint_url=endpoint_url)
                         if isinstance(fixed, dict) and "sections" in fixed and "frontmatter" in fixed:
                             obj = fixed
                             fn_count = footnote_count(obj)
@@ -467,12 +469,9 @@ def run_batch(args: argparse.Namespace) -> dict:
         print("No pending papers to process.")
         return {"papers": 0, "written": 0, "failed": 0}
 
-    if "HCNSEC_KEYS" in os.environ and os.environ["HCNSEC_KEYS"].strip():
-        keys = [k.strip() for k in os.environ["HCNSEC_KEYS"].split(",") if k.strip()]
-    elif llm_config and llm_config.get_api_keys():
-        keys = llm_config.get_api_keys()
-    else:
-        raise RuntimeError("No API keys found in environment (set LLM_API_KEYS, GENERAL_COMPUTE_API_KEYS, or HCNSEC_KEYS)")
+    endpoint_url, keys = llm_config.get_request_credentials() if llm_config else ("", [])
+    if not keys:
+        raise RuntimeError("No API keys configured for the active LLM provider")
 
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -484,7 +483,7 @@ def run_batch(args: argparse.Namespace) -> dict:
     all_results: list[dict] = []
     start = time.time()
     with ThreadPoolExecutor(max_workers=args.concurrency) as ex:
-        futs = [ex.submit(worker, ch, keys, i * batch_size, [0]) for i, ch in enumerate(chunks)]
+        futs = [ex.submit(worker, ch, keys, i * batch_size, [0], endpoint_url) for i, ch in enumerate(chunks)]
         for f in as_completed(futs):
             all_results.extend(f.result())
 
@@ -530,9 +529,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    has_keys = bool(os.environ.get("HCNSEC_KEYS")) or bool(llm_config and llm_config.get_api_keys())
-    if not has_keys:
-        print("ERROR: set LLM_API_KEYS, GENERAL_COMPUTE_API_KEYS, or HCNSEC_KEYS env var with comma-separated keys.", file=sys.stderr)
+    if not (llm_config and llm_config.get_api_keys()):
+        print("ERROR: configure API keys for the active LLM provider.", file=sys.stderr)
         sys.exit(2)
 
     if args.status:
