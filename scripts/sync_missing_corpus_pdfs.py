@@ -49,6 +49,8 @@ DB_PATH = RESEARCH_WIKI_DIR / "raw" / "raw_passage_index.sqlite3"
 if str(RESEARCH_WIKI_DIR) not in sys.path:
     sys.path.insert(0, str(RESEARCH_WIKI_DIR))
 
+from research_retrieval import FullTextSearch, UnsupportedSQLiteVersion, require_passage_sqlite
+
 UA = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -281,6 +283,12 @@ def main():
     parser.add_argument("--skip-extract", action="store_true", help="Skip re-extracting markdown after download")
     args = parser.parse_args()
 
+    try:
+        require_passage_sqlite()
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=" * 70)
@@ -404,7 +412,6 @@ def main():
     # 5. Final SQLite Index Refresh
     if downloaded_count > 0:
         print("\nPhase 4: Refreshing SQLite FTS5 passage index & paper metadata...")
-        from research_retrieval import FullTextSearch
         fts = FullTextSearch(wiki_folder=str(RESEARCH_WIKI_DIR / "wiki"))
         fts._sync_raw_passage_index(force_rebuild=True)
         print("SQLite index synchronized.")

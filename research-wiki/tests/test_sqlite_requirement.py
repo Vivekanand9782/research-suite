@@ -41,3 +41,49 @@ def test_search_cli_reports_old_sqlite_without_a_traceback(monkeypatch, capsys, 
     assert "Python is using SQLite 3.37.2" in error
     assert "uv-managed Python 3.12" in error
     assert "Traceback" not in error
+
+
+def test_reconcile_rejects_old_sqlite_before_writing_files(monkeypatch, tmp_path, capsys):
+    import pipeline_state
+    import reconcile_wiki
+
+    _set_sqlite_version(monkeypatch, (3, 37, 2))
+    monkeypatch.setattr(reconcile_wiki, "RW", tmp_path)
+    monkeypatch.setattr(reconcile_wiki, "SRC_ROOT", tmp_path / "wiki" / "sources")
+    monkeypatch.setattr(pipeline_state, "DEFAULT_STATE_PATH", tmp_path / "pipeline_state.json")
+
+    with pytest.raises(SystemExit) as exc:
+        reconcile_wiki.main()
+
+    assert exc.value.code == 1
+    assert not list(tmp_path.iterdir())
+    assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in capsys.readouterr().err
+
+
+def test_auto_improve_rejects_old_sqlite_before_running_steps(monkeypatch, capsys):
+    import auto_improve_wiki
+
+    _set_sqlite_version(monkeypatch, (3, 37, 2))
+    monkeypatch.setattr("sys.argv", ["auto_improve_wiki.py"])
+    monkeypatch.setattr(
+        auto_improve_wiki, "_run_step_1_reconcile", lambda **kwargs: pytest.fail("ran reconciliation")
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        auto_improve_wiki.main()
+
+    assert exc.value.code == 1
+    assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in capsys.readouterr().err
+
+
+def test_sync_missing_pdfs_rejects_old_sqlite_before_creating_data_dir(monkeypatch, tmp_path, capsys):
+    from scripts import sync_missing_corpus_pdfs
+
+    _set_sqlite_version(monkeypatch, (3, 37, 2))
+    monkeypatch.setattr("sys.argv", ["sync_missing_corpus_pdfs.py"])
+    monkeypatch.setattr(sync_missing_corpus_pdfs, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(sync_missing_corpus_pdfs, "RAW_PAPERS_DIR", tmp_path / "raw")
+
+    assert sync_missing_corpus_pdfs.main() == 1
+    assert not list(tmp_path.iterdir())
+    assert "Error: Research Wiki search requires SQLite 3.43.0 or newer" in capsys.readouterr().err
