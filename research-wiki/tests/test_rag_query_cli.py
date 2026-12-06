@@ -12,6 +12,7 @@ from query import main
 class TestRAGQueryCLI:
     """Milestone 5 CLI Integration Tests."""
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_verify_human_readable(self, capsys):
         """Verify --verify outputs formatted publication-grade audit report."""
         exit_code = main(["--verify", "codA negative selection enables transgene-free editing"])
@@ -23,6 +24,7 @@ class TestRAGQueryCLI:
         assert "VERDICT:" in captured
         assert "PERFORMANCE:" in captured
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_verify_json(self, capsys):
         """Verify --verify --json outputs valid JSON dictionary."""
         exit_code = main(["--verify", "codA negative selection enables transgene-free editing", "--json"])
@@ -36,6 +38,7 @@ class TestRAGQueryCLI:
         assert "primary_source" in data
         assert "total_ms" in data
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_backfill_human_readable(self, capsys, monkeypatch):
         """Verify --backfill outputs structured citation backfill report."""
         from rag_engine import CitationBackfillResult, RAGEngine
@@ -66,6 +69,7 @@ class TestRAGQueryCLI:
         assert "DOI:" in captured
         assert "PERFORMANCE:" in captured
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_backfill_json(self, capsys, monkeypatch):
         """Verify --backfill --json outputs valid JSON dictionary."""
         from rag_engine import CitationBackfillResult, RAGEngine
@@ -96,6 +100,7 @@ class TestRAGQueryCLI:
         assert "title" in data
         assert "total_ms" in data
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_save_flag(self, tmp_path, capsys):
         """Verify --save writes response output to specified markdown path."""
         out_file = tmp_path / "test_rag_output.md"
@@ -106,6 +111,7 @@ class TestRAGQueryCLI:
         content = out_file.read_text(encoding="utf-8")
         assert len(content) > 0
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cli_default_mode_is_evidence(self, capsys):
         """Verify running without --mode or --llm defaults to evidence retrieval with evidence drawer."""
         exit_code = main(["maize ethanol", "--top-k", "2"])
