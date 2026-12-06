@@ -272,6 +272,25 @@ def test_summarizer_ignores_legacy_hcnsec_keys_for_other_providers(tmp_path, mon
             summarize_pipeline.run_batch(SimpleNamespace(topic=[], limit=None))
 
 
+@pytest.mark.parametrize("mode, expected", [
+    ("--status", "no prior runs"),
+    ("--dry-run", "Queue (1 papers):"),
+])
+def test_summarizer_offline_modes_do_not_require_keys(tmp_path, monkeypatch, capsys, mode, expected):
+    import summarize_pipeline
+
+    worklist = tmp_path / "worklist.json"
+    worklist.write_text("{}")
+    monkeypatch.setattr(summarize_pipeline, "WORKLIST_PATH", worklist)
+    monkeypatch.setattr(summarize_pipeline, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(summarize_pipeline, "build_queue", lambda *args: [{"stem": "paper", "topic": "test"}])
+    monkeypatch.setattr(summarize_pipeline, "run_batch", lambda args: pytest.fail("offline mode dispatched requests"))
+    monkeypatch.setattr(sys, "argv", ["summarize_pipeline", mode])
+    with patch.dict(os.environ, {"HCNSEC_KEYS": "legacy-fixture"}, clear=True):
+        summarize_pipeline.main()
+    assert expected in capsys.readouterr().out
+
+
 def test_propagation_to_subproject_configs():
     # Verify importing config in research-wiki and paper_agent reflects LLM_MODEL
     with patch.dict(os.environ, {"LLM_MODEL": "qwen-test-model"}, clear=True):
