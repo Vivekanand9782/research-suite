@@ -33,6 +33,9 @@ import types
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import get_type_hints
+
+from sentence_verifier import SentencesResult
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +71,11 @@ def _import_pdf_extractor():
 
 PDF = _import_pdf_extractor()
 E = PDF.ResearchPaperExtractor
+
+
+def test_hallucination_result_annotation_resolves():
+    assert get_type_hints(E._verify_hallucinations)["return"] is SentencesResult
+
 
 # Real paper stems so the cleanup_page comparison test passes its
 # SOURCE_STEMS check.

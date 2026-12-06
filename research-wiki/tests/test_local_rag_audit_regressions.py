@@ -78,6 +78,7 @@ def test_empty_retrieved_set_differs_from_untracked():
     assert verifier.verify_answer(answer, [EVIDENCE], None, path_exists=lambda p: True).ok
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_readers_accept_search_paths_and_reject_escapes(tmp_path, monkeypatch):
     wiki = tmp_path / "wiki"
     (wiki / "sources").mkdir(parents=True)
@@ -114,6 +115,7 @@ def test_sessions_do_not_overwrite(agent_env):
     assert (second / "answer.md").read_text() == "second"
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_warm_summary_search_refreshes(tmp_path, monkeypatch):
     monkeypatch.setenv("WIKI_SEARCH_VALIDATION_INTERVAL", "0")
     wiki = tmp_path / "wiki"
@@ -139,6 +141,7 @@ def test_requested_search_settings_are_enforced(agent_env, monkeypatch):
     assert calls == [("wheat", {"mode": "evidence", "top_k": 2})]
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_quiet_cli_prints_answer(agent_env, monkeypatch, capsys):
     assert agent.main(["wheat", "--no-llm", "--quiet"]) == 0
     output = capsys.readouterr().out

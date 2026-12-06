@@ -114,6 +114,7 @@ class TestSynonymExpander:
         assert "geminivirus" in viral
         assert "trv" in viral
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_exact_symbols_unmutated(self):
         """Verify exact gene symbols, QTLs, percentages, and measurements are protected verbatim."""
         engine = RAGEngine()
@@ -129,6 +130,7 @@ class TestSynonymExpander:
         assert "37°C" in all_tokens
         assert "10 mM" in all_tokens
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_cross_concept_recall_vegetative(self, tmp_path):
         """Verify querying 'vegetatively propagated crops transgene-free' retrieves potato and banana papers."""
         engine, _ = _setup_synonym_corpus(tmp_path)
@@ -141,6 +143,7 @@ class TestSynonymExpander:
         # Vegetation paper should not rank top
         assert not any("vegetation_ecology.md" in p for p in paths[:2])
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_no_false_positive_substring_expansion(self):
         """Verify word boundary matching prevents false expansions of substrings like 'vegetation'."""
         engine = RAGEngine()
@@ -151,12 +154,14 @@ class TestSynonymExpander:
         assert "banana" not in all_tokens
         assert "clonal" not in all_tokens
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_empty_and_whitespace_query_expansion(self):
         """Verify empty and whitespace queries return empty list safely."""
         engine = RAGEngine()
         assert engine._decompose_and_expand_clauses("") == []
         assert engine._decompose_and_expand_clauses("   ") == []
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_mixed_case_and_roman_numerals(self):
         """Verify complex mixed-case gene symbols and suffixes remain intact."""
         engine = RAGEngine()
@@ -170,6 +175,7 @@ class TestSynonymExpander:
         assert "DMR6-2" in all_tokens
         assert "IPR001841" in all_tokens
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_multi_cluster_entity_preservation(self):
         """Verify queries with multiple synonym clusters without prepositions preserve protected entities."""
         engine = RAGEngine()

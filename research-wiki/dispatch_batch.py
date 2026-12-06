@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 # Load extraction spec
-spec_path = Path("/Users/vivekanandsirohi/.mirasim/skills/graphify/skills/kiro/references/extraction-spec.md")
+spec_path = Path.home() / ".mirasim/skills/graphify/skills/kiro/references/extraction-spec.md"
 extraction_spec = spec_path.read_text(encoding='utf-8')
 
 # Extract the prompt template from the spec (between the ``` markers)
@@ -36,7 +36,7 @@ if len(sys.argv) != 3:
 start_chunk = int(sys.argv[1])
 end_chunk = int(sys.argv[2])
 
-project_root = Path("/Users/vivekanandsirohi/Desktop/antigravity/research-wiki")
+project_root = Path(__file__).resolve().parent
 
 print(f"\n=== Batch Dispatch: Chunks {start_chunk}-{end_chunk} ===\n")
 

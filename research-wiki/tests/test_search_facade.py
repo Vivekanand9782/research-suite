@@ -5,6 +5,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
@@ -22,6 +24,7 @@ def test_search_facade_exports():
     assert hasattr(search, "main")
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_search_cli_empty_results(tmp_path, capsys):
     """Test SearchCLI on an empty wiki folder."""
     import search
@@ -35,6 +38,7 @@ def test_search_cli_empty_results(tmp_path, capsys):
     assert "No results found." in captured.out
 
 
+@pytest.mark.usefixtures("requires_passage_sqlite")
 def test_search_cli_with_content(tmp_path, capsys):
     """Test SearchCLI indexing and query retrieval with sample markdown."""
     import search
