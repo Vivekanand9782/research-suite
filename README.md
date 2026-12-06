@@ -248,23 +248,11 @@ Resolves missing abstracts, DOIs, PMIDs, and author lists across OpenAlex, Europ
 python3 src/main.py enrich references.bib --output enriched.md
 ```
 
-#### `recommend` — Related Paper Recommendations
-Fetches candidate paper recommendations from Semantic Scholar and Inciteful without full pipeline execution.
+#### Discovery and Review Without Downloads
+Use `scrape-hybrid --rank-only` to rank candidates and write review files without downloading PDFs. To expand an existing BibTeX bibliography instead, use `scrape-inciteful`.
 ```bash
-python3 src/main.py recommend enriched.md --output recommendations.md --limit 20
-```
-
-#### `filter` — Two-Pass Self-Calibrating Filter
-Runs AI relevance filtering on recommendations against positive and negative seed papers.
-```bash
-python3 src/main.py filter original_enriched.md recommendations.md filtered_output.md
-```
-
-#### `review` & `apply-feedback` — Active Feedback Loop
-Exports uncertain paper decisions for human review and folds reviewer labels back into `research_context.json` and seed files.
-```bash
-python3 src/main.py review decisions.json --output review_form.json
-python3 src/main.py apply-feedback review_form.json research_context.json
+paper-agent scrape-hybrid "research topic" --rank-only
+paper-agent scrape-inciteful seeds.bib --rank-only
 ```
 
 #### `generate-seeds` — Seed Generator

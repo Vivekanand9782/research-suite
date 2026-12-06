@@ -1,7 +1,6 @@
 """General Compute LLM client used by Research Wiki.
 
-The module accepts ``GENERAL_COMPUTE_API_KEYS`` credentials (round-robin)
-and falls back to ``GENERAL_COMPUTE_API_KEY``.  It preserves the small
+The module rotates credentials for the active LLM provider. It preserves the small
 Gemini-style ``genai_client.models.generate_content`` surface used by
 existing callers while sending OpenAI-compatible chat-completion payloads
 to the workspace chat-completions endpoint (default ``https://api.generalcompute.com/v1``, minimax-m2.7).
@@ -147,7 +146,9 @@ def _reserve_request_slot() -> None:
 
 def _validate_model(model: str) -> str:
     candidate = model.strip()
-    if candidate not in _SUPPORTED_MODELS:
+    if candidate not in _SUPPORTED_MODELS and candidate not in (
+        llm_config.get_model(), llm_config.get_long_context_model(), llm_config.get_filter_model(),
+    ):
         supported = ", ".join(sorted(_SUPPORTED_MODELS))
         raise GeneralComputeError(
             f"Unsupported General Compute model '{candidate}'. Supported models: {supported}."
@@ -155,57 +156,16 @@ def _validate_model(model: str) -> str:
     return candidate
 
 
-def _split_keys(raw: str) -> list[str]:
-    """Split comma/newline/whitespace-separated credentials."""
-    return [value.strip() for value in raw.replace(",", " ").split() if value.strip()]
-
-
-def _configured_api_keys() -> list[str]:
-    raw = (
-        os.environ.get("LLM_API_KEYS")
-        or os.environ.get("AEROLINK_API_KEYS")
-        or os.environ.get("HCN_SEC_API_KEYS")
-        or os.environ.get("GENERAL_COMPUTE_API_KEYS")
-        or os.environ.get("GENERAL_COMPUTE_API_KEY")
-        or ""
-    )
-    # Preserve order while preventing accidental duplicate slots.
-    return list(dict.fromkeys(_split_keys(raw)))
-
-
 def _get_general_compute_base_url() -> str:
-    base_url = (
-        os.environ.get("AEROLINK_BASE_URL")
-        or os.environ.get("HCN_SEC_BASE_URL")
-        or os.environ.get("GENERAL_COMPUTE_BASE_URL")
-        or getattr(config, "GENERAL_COMPUTE_BASE_URL", None)
-        or llm_config.get_base_url()
-    ).strip().rstrip("/")
-    if base_url.endswith("/chat/completions"):
-        return base_url
-    return f"{base_url}/chat/completions"
+    return llm_config.get_chat_completions_url()
 
 
 def _resolve_model(model: Optional[str] = None) -> str:
-    candidate = (
-        model
-        or os.environ.get("AEROLINK_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_MODEL")
-        or getattr(config, "GENERAL_COMPUTE_MODEL", None)
-        or getattr(config, "AI_MODEL", None)
-        or llm_config.get_model()
-    )
-    return _validate_model(str(candidate))
+    return _validate_model(model or llm_config.get_model())
 
 
 def _resolve_long_context_model() -> str:
-    candidate = (
-        os.environ.get("AEROLINK_LONG_CONTEXT_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL")
-        or getattr(config, "GENERAL_COMPUTE_LONG_CONTEXT_MODEL", None)
-        or llm_config.get_long_context_model()
-    )
-    return _validate_model(str(candidate))
+    return _validate_model(llm_config.get_long_context_model())
 
 
 def _get_http_session() -> requests.Session:
@@ -412,7 +372,16 @@ class RotatingOpenAIClient:
     """Thread-safe round-robin state for General Compute credentials."""
 
     def __init__(self, api_keys: Optional[list[str]] = None):
-        self.api_keys = list(api_keys) if api_keys is not None else _configured_api_keys()
+        self.endpoint_url = None
+        self._endpoint_error = None
+        if api_keys is None:
+            try:
+                self.endpoint_url, api_keys = llm_config.get_request_credentials()
+            except ValueError as exc:
+                self._endpoint_error = str(exc)
+            self.api_keys = list(dict.fromkeys(api_keys or []))
+        else:
+            self.api_keys = list(api_keys)
         self.keys = self.api_keys  # Compatibility with older diagnostics/tests.
         self.clients = self.api_keys
         self._cursor = 0
@@ -486,10 +455,11 @@ class RotatingOpenAIClient:
     def acquire_key(self) -> tuple[int, str]:
         """Reserve the next healthy key without ever exposing it in logs."""
         with self._lock:
+            if self._endpoint_error:
+                raise GeneralComputeError(self._endpoint_error)
             if not self.api_keys:
                 raise GeneralComputeError(
-                    "No General Compute API key configured. Set "
-                    "GENERAL_COMPUTE_API_KEYS or GENERAL_COMPUTE_API_KEY."
+                    "No API key configured for the active LLM provider."
                 )
             now = time.monotonic()
             active: list[int] = []
@@ -792,7 +762,7 @@ def generate_content_with_retry(
                 # worker was queued on the in-flight gate.
                 _raise_if_provider_circuit_open()
                 response = _get_http_session().post(
-                    _get_general_compute_base_url(),
+                    openai_rotating_client.endpoint_url or _get_general_compute_base_url(),
                     headers={
                         "Authorization": f"Bearer {api_key}",
                         "Content-Type": "application/json",

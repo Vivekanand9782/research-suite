@@ -30,6 +30,7 @@ from typing import List, Dict, Any, Optional
 from genai_client import get_ai_response, generate_content_with_retry
 import config
 from pipeline_logger import PipelineLogger
+from sentence_verifier import SentencesResult
 
 
 # Locks are process-wide because multiple extractor instances can coexist in
@@ -1432,7 +1433,7 @@ class ResearchPaperExtractor:
         return self._clean_entities_section(repaired)
 
     def _verify_hallucinations(self, structured_summary: str,
-                               full_raw_text: str) -> "SentencesResult":
+                               full_raw_text: str) -> SentencesResult:
         """Run sentence-level hallucination check against the raw source."""
         from sentence_verifier import (
             extract_factual_sentences_from_summary,

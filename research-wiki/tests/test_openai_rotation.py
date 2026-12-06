@@ -13,6 +13,7 @@ import pytest
 import requests
 
 import genai_client as gc
+from pdf_extractor import ResearchPaperExtractor
 
 
 
@@ -100,6 +101,61 @@ def test_single_key_fallback_and_legacy_credentials_are_ignored():
     env["GENERAL_COMPUTE_API_KEY"] = ""
     with patch.dict(os.environ, env, clear=False):
         assert gc.RotatingOpenAIClient().keys == []
+
+
+def test_environment_keys_are_bound_to_the_provider_endpoint():
+    settings = {
+        "LLM_PROVIDER": "openai",
+        "HCN_SEC_BASE_URL": "https://api.hcnsec.cn/v1",
+        "HCN_SEC_API_KEYS": "hcnsec-fixture",
+    }
+    with patch.dict(os.environ, settings, clear=True):
+        assert gc.RotatingOpenAIClient().keys == []
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "openai-fixture"}):
+            manager = gc.RotatingOpenAIClient()
+
+    session = FakeSession([completion()])
+    with patch.dict(os.environ, {"LLM_PROVIDER": "deepseek"}, clear=True):
+        run_with(manager, session, retries=1)
+
+    url, kwargs = session.calls[0]
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer openai-fixture"
+
+
+def test_openai_client_resolves_its_model_instead_of_general_compute_aliases():
+    env = {
+        "LLM_PROVIDER": "openai",
+        "GENERAL_COMPUTE_MODEL": "minimax-m2.7",
+        "GENERAL_COMPUTE_LONG_CONTEXT_MODEL": "minimax-m2.7",
+    }
+    with patch.dict(os.environ, env, clear=True):
+        assert gc._resolve_model() == "gpt-4o"
+        assert gc._resolve_long_context_model() == "gpt-4o"
+        with patch.dict(os.environ, {"LLM_MODEL": "neutral-model"}):
+            assert gc._resolve_model() == "neutral-model"
+
+
+def test_seed_page_uses_configured_filter_model_outside_registry():
+    model = "provider-specific-filter"
+    env = {
+        "LLM_PROVIDER": "general_compute",
+        "GENERAL_COMPUTE_FILTER_MODEL": model,
+        "GENERAL_COMPUTE_API_KEYS": "fixture",
+    }
+    session = FakeSession([completion("A factual definition.")])
+    extractor = ResearchPaperExtractor.__new__(ResearchPaperExtractor)
+    with (
+        patch.dict(os.environ, env, clear=True),
+        patch.object(gc.config, "FILTER_MODEL", gc.llm_config.get_filter_model()),
+        patch.object(gc, "openai_rotating_client", gc.RotatingOpenAIClient()),
+        patch.object(gc, "_get_http_session", return_value=session),
+    ):
+        page = extractor._generate_seed_page(
+            "Trait", "Concept", "This source describes a measured plant trait. " * 3, "Paper", "2026-01-01",
+        )
+    assert "A factual definition." in page
+    assert session.calls[0][1]["json"]["model"] == model
 
 
 def test_healthy_requests_round_robin_across_three_keys():
