@@ -283,14 +283,6 @@ def main():
     parser.add_argument("--skip-extract", action="store_true", help="Skip re-extracting markdown after download")
     args = parser.parse_args()
 
-    try:
-        require_passage_sqlite()
-    except UnsupportedSQLiteVersion as exc:
-        print(f"Error: {exc}", file=sys.stderr)
-        return 1
-
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
     print("=" * 70)
     print("🚀 CORPUS PDF PARITY SYNCHRONIZER")
     print("=" * 70)
@@ -312,6 +304,14 @@ def main():
     if not missing_slugs:
         print("\n✅ 100% Corpus Parity! All markdown papers have valid companion PDFs.")
         return 0
+
+    try:
+        require_passage_sqlite()
+    except UnsupportedSQLiteVersion as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 
     if args.limit > 0:
         missing_slugs = missing_slugs[: args.limit]
