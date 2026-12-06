@@ -7,9 +7,6 @@ Integrates Feynman Research Skills (.agents/skills/feynman):
 4. Provenance Tracking Sidecar
 """
 
-import json
-import os
-import re
 from typing import List, Dict, Any, Optional
 
 from genai_client import genai_client, model_config

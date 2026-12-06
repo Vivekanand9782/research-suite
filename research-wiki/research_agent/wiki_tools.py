@@ -11,7 +11,6 @@ import json
 import os
 import re
 import sys
-from dataclasses import asdict
 from pathlib import Path
 
 ANTIGRAVITY_ROOT = Path(
@@ -276,8 +275,3 @@ def dispatch(name: str, args: dict | None):
         raise ValueError(f"unknown tool: {name}; available: {sorted(TOOLS)}")
     return tool["fn"](**(args or {}))
 
-
-def tool_manifest() -> str:
-    return json.dumps(
-        {name: spec["description"] for name, spec in TOOLS.items()}, indent=2
-    )
