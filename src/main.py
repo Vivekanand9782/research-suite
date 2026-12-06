@@ -270,8 +270,39 @@ def _run_ingest_existing_entries(
     )
 
 
+def _run_enrich_command(args):
+    if args.workers <= 0:
+        raise ValueError("--workers must be greater than 0")
+
+    source_path = Path(args.file).expanduser()
+    if source_path.is_dir():
+        raise IsADirectoryError(f"Expected an input file, not a directory: {source_path}")
+
+    enrich_source = args.file
+    output = args.output
+    if source_path.is_file() and source_path.suffix.lower() in {".txt", ".csv", ".tsv", ".list"}:
+        dois = wiki_bridge.parse_doi_list(source_path.read_text(encoding="utf-8"))
+        if not dois:
+            raise ValueError(f"No valid DOIs found in DOI list file: {source_path}")
+        digest = hashlib.sha256("\n".join(dois).encode("utf-8")).hexdigest()[:16]
+        staging_dir = Path(config.PAPER_AGENT_ROOT) / "pipeline_output" / "direct_downloads" / digest
+        enrich_source = wiki_bridge.write_doi_list_markdown(dois, staging_dir / "doi_input.md")
+        output = output or f"{source_path.stem}_enriched.md"
+
+    output_path = Path(output or f"{Path(enrich_source).stem}_enriched.md")
+    if output_path.is_dir():
+        raise IsADirectoryError(f"Expected an output file, not a directory: {output_path}")
+
+    enricher.run_enrichment(
+        enrich_source, output, args.email, max_workers=args.workers,
+        overwrite=args.overwrite, skip_abstract=args.skip_abstract,
+    )
+
+
 def _run_ingest_command(args):
     pdf_folder = Path(args.pdf_folder or config.SHARED_PDF_DIR).expanduser().resolve()
+    if args.pdf_folder is not None and not pdf_folder.is_dir():
+        raise NotADirectoryError(f"PDF folder does not exist or is not a directory: {pdf_folder}")
     sources = args.sources
 
     if not sources:
@@ -308,6 +339,8 @@ def _run_ingest_command(args):
         sources[0], config.DEFAULT_EMAIL, args.workers
     )
     entries = paper_parser.parse_md_entries(markdown_path)
+    if not entries:
+        raise ValueError(f"No paper entries found in the input file: {markdown_path}")
     manifest_paths = [
         pdf_folder / "download_manifest.json",
         Path(config.SHARED_PDF_DIR).expanduser().resolve() / "download_manifest.json",
@@ -748,22 +781,16 @@ def main():
 
     args = cli_parser.parse_args()
 
-    if args.command == "enrich":
-        source_path = Path(args.file).expanduser()
-        enrich_source = args.file
-        output = args.output
-        if source_path.is_file() and source_path.suffix.lower() in {".txt", ".csv", ".tsv", ".list"}:
-            dois = wiki_bridge.parse_doi_list(source_path.read_text(encoding="utf-8"))
-            if not dois:
-                raise ValueError(f"No valid DOIs found in DOI list file: {source_path}")
-            digest = hashlib.sha256("\n".join(dois).encode("utf-8")).hexdigest()[:16]
-            staging_dir = Path(config.PAPER_AGENT_ROOT) / "pipeline_output" / "direct_downloads" / digest
-            enrich_source = wiki_bridge.write_doi_list_markdown(dois, staging_dir / "doi_input.md")
-            output = output or f"{source_path.stem}_enriched.md"
-        enricher.run_enrichment(
-            enrich_source, output, args.email, max_workers=args.workers,
-            overwrite=args.overwrite, skip_abstract=args.skip_abstract,
-        )
+    if args.command in {"enrich", "ingest"}:
+        try:
+            if args.command == "enrich":
+                _run_enrich_command(args)
+            else:
+                ingest_code = _run_ingest_command(args)
+                if ingest_code:
+                    raise SystemExit(ingest_code)
+        except (OSError, RuntimeError, ValueError) as exc:
+            cli_parser.exit(1, f"{cli_parser.prog} {args.command}: error: {exc}\n")
 
     elif args.command == "download":
         if os.path.basename(args.file) == "hybrid_final_to_download.md":
@@ -814,11 +841,6 @@ def main():
             ingest_code = _ingest_downloaded_entries(entries, result)
         if int(result.get("errors", 0)) > 0:
             raise SystemExit(1)
-        if ingest_code:
-            raise SystemExit(ingest_code)
-
-    elif args.command == "ingest":
-        ingest_code = _run_ingest_command(args)
         if ingest_code:
             raise SystemExit(ingest_code)
 
