@@ -48,7 +48,12 @@ def run_launcher(launcher, result_path, **env):
     [
         (None, {}, "suite-key"),
         ("'wiki-a; wiki-b, wiki-c\nwiki-d'", {}, "wiki-a,wiki-b,wiki-c,wiki-d"),
-        ("wiki-key", {"GENERAL_COMPUTE_API_KEYS": "exported-key"}, "exported-key"),
+        (
+            "wiki-key",
+            {"GENERAL_COMPUTE_API_KEYS": "exported-key", "HCNSEC_KEYS": "legacy-key"},
+            "exported-key",
+        ),
+        ("wiki-key", {"HCNSEC_KEYS": "legacy-key"}, "legacy-key"),
     ],
 )
 def test_launcher_loads_and_passes_keys(launcher, tmp_path, wiki_env, exported, expected):
