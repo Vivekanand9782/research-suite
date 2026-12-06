@@ -7,6 +7,7 @@ import ssl
 import threading
 from threading import Lock
 import config
+from network_failures import SearchReachability, is_connection_failure
 
 try:
     import requests
@@ -177,7 +178,7 @@ class SemanticScholarKeyManager:
                 self._circuit_until, time.monotonic() + self._circuit_cooldown
             )
 
-    def make_request(self, url, max_retries=5):
+    def make_request(self, url, max_retries=5, *, reachability: SearchReachability | None = None):
         """
         Robust request wrapper with dead-key detection and connection pooling.
 
@@ -202,8 +203,13 @@ class SemanticScholarKeyManager:
 
                 if session is not None:
                     response = session.get(url, headers=headers, timeout=20)
+                    if reachability is not None:
+                        reachability.responded = True
                     if response.status_code == 200:
-                        return response.json()
+                        data = response.json()
+                        if reachability is not None and isinstance(data, dict):
+                            reachability.search_succeeded = True
+                        return data
                     elif response.status_code == 404:
                         return None
                     elif response.status_code in [429, 403]:
@@ -229,9 +235,16 @@ class SemanticScholarKeyManager:
                     ctx = ssl.create_default_context()
                     req = urllib.request.Request(url, headers=headers)
                     with urllib.request.urlopen(req, context=ctx, timeout=20) as response:
-                        return json.loads(response.read().decode())
+                        if reachability is not None:
+                            reachability.responded = True
+                        data = json.loads(response.read().decode())
+                        if reachability is not None and isinstance(data, dict):
+                            reachability.search_succeeded = True
+                        return data
 
             except urllib.error.HTTPError as e:
+                if reachability is not None:
+                    reachability.responded = True
                 if e.code == 404:
                     return None
                 if e.code in [429, 403]:
@@ -255,6 +268,10 @@ class SemanticScholarKeyManager:
                     time.sleep(wait_time)
 
             except Exception as e:
+                if is_connection_failure(e):
+                    if reachability is not None:
+                        reachability.unreachable_provider = "Semantic Scholar"
+                    return None
                 wait_time = (2 ** attempt) + jitter
                 print(f"  [!] Network error ({type(e).__name__}). Retrying in {wait_time:.1f}s...")
                 time.sleep(wait_time)
@@ -345,7 +362,7 @@ def search_paper_by_title(title, authors=""):
     return None
 
 
-def search_papers(query: str, max_results: int = 20) -> list:
+def search_papers(query: str, max_results: int = 20, *, require_connection=False) -> list:
     """
     Keyword search on research papers. Queries both TinyFish Free Search API
     (fast, 0 credits) and Semantic Scholar, then merges results.
@@ -359,11 +376,13 @@ def search_papers(query: str, max_results: int = 20) -> list:
 
     tf_papers = []
     s2_papers = []
+    reachability = SearchReachability() if require_connection else None
+    connection_options = {"reachability": reachability} if reachability is not None else {}
 
     # 1. Try TinyFish Research Paper Search (0 credits, fast 1-2s response)
     try:
         from tinyfish_adapter import search_research_papers
-        tf_results = search_research_papers(query, page=0)
+        tf_results = search_research_papers(query, page=0, **connection_options)
         if tf_results:
             for item in tf_results[:max_results]:
                 doi = item.get('externalIds', {}).get('DOI', '')
@@ -398,7 +417,7 @@ def search_papers(query: str, max_results: int = 20) -> list:
 
         # If TinyFish already returned results, avoid long S2 backoff loops.
         s2_retries = 1 if tf_papers else 5
-        data = s2_manager.make_request(url, max_retries=s2_retries)
+        data = s2_manager.make_request(url, max_retries=s2_retries, **connection_options)
     if data and 'data' in data:
         for item in data.get('data', []):
             doi = item.get('externalIds', {}).get('DOI', '')
@@ -415,6 +434,8 @@ def search_papers(query: str, max_results: int = 20) -> list:
 
     # 3. Merge: S2 papers first (better metadata), then unique TF papers
     if not s2_papers and not tf_papers:
+        if reachability is not None:
+            reachability.require_success()
         return []
     if not tf_papers:
         return s2_papers

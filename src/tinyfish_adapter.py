@@ -13,6 +13,8 @@ import logging
 import requests
 from typing import List, Dict, Any, Optional
 
+from network_failures import SearchReachability, is_connection_failure
+
 try:
     from config import TINYFISH_API_KEY
 except ImportError:
@@ -35,7 +37,9 @@ def _get_tinyfish_api_key() -> str:
     return key
 
 
-def search_research_papers(query: str, page: int = 0) -> List[Dict[str, Any]]:
+def search_research_papers(
+    query: str, page: int = 0, *, reachability: SearchReachability | None = None,
+) -> List[Dict[str, Any]]:
     """
     Search research papers via TinyFish Search API.
     Cost: 0 Credits (FREE).
@@ -56,6 +60,8 @@ def search_research_papers(query: str, page: int = 0) -> List[Dict[str, Any]]:
 
     try:
         resp = requests.get(url, headers=headers, params=params, timeout=15)
+        if reachability is not None:
+            reachability.responded = True
         if resp.status_code == 200:
             data = resp.json()
             raw_results = data.get("results", [])
@@ -85,11 +91,15 @@ def search_research_papers(query: str, page: int = 0) -> List[Dict[str, Any]]:
                     "externalIds": {"DOI": doi_str} if doi_str else {}
                 }
                 papers.append(paper)
+            if reachability is not None and isinstance(raw_results, list):
+                reachability.search_succeeded = True
             logger.info(f"[TinyFish Search] Retrieved {len(papers)} papers for query: '{query}' (Page {page})")
             return papers
         else:
             logger.warning(f"[TinyFish Search] HTTP {resp.status_code}: {resp.text}")
     except Exception as e:
+        if reachability is not None and is_connection_failure(e):
+            reachability.unreachable_provider = "TinyFish"
         logger.error(f"[TinyFish Search] Error: {e}")
 
     return []

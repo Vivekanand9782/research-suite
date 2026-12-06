@@ -1,9 +1,15 @@
+import socket
 import sys
 import types
+
+import pytest
+import requests
 
 import hybrid_discovery
 import s2_api
 import scholarly_search
+import tinyfish_adapter
+from network_failures import DiscoveryError, NetworkUnavailable, SearchReachability
 
 
 def test_openalex_normalizes_structured_work(monkeypatch):
@@ -221,6 +227,81 @@ class _FakeSession:
     def get(self, url, headers=None, timeout=None):
         self.calls += 1
         return _FakeResp(self.status)
+
+
+@pytest.mark.parametrize("failure", [
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.ReadTimeout,
+    429,
+    503,
+])
+def test_s2_strict_connection_mode_still_retries_transient_failures(monkeypatch, failure):
+    keys = []
+
+    def get(url, headers, timeout):
+        keys.append(headers["x-api-key"])
+        if len(keys) == 1:
+            if not isinstance(failure, int):
+                raise failure()
+            return _FakeResp(failure)
+        return _FakeResp(200)
+
+    monkeypatch.setattr(s2_api.config, "SEMANTIC_SCHOLAR_API_KEYS", "k1,k2")
+    manager = s2_api.SemanticScholarKeyManager()
+    monkeypatch.setattr(s2_api, "_get_s2_session", lambda: types.SimpleNamespace(get=get))
+    sleeps = []
+    monkeypatch.setattr(s2_api.time, "sleep", sleeps.append)
+
+    reachability = SearchReachability()
+    result = manager.make_request(
+        "https://api.semanticscholar.org/x", max_retries=2, reachability=reachability
+    )
+    assert result == {}
+    assert reachability.search_succeeded and not reachability.unreachable_provider
+    assert len(keys) == 2
+    if failure == 429:
+        assert keys[0] != keys[1]
+        assert not sleeps
+    else:
+        assert any(delay >= 1 for delay in sleeps)
+
+
+@pytest.mark.parametrize(("tinyfish_status", "s2_state", "expected_error"), [
+    (None, "disabled", NetworkUnavailable),
+    (None, "breaker-open", NetworkUnavailable),
+    (None, "http-404", DiscoveryError),
+    (None, "http-200", None),
+    (401, "offline", DiscoveryError),
+    (200, "disabled", None),
+    (200, "offline", None),
+])
+def test_strict_search_requires_a_successful_provider_not_a_nonempty_result(
+    monkeypatch, tinyfish_status, s2_state, expected_error
+):
+    def offline(*args, **kwargs):
+        raise requests.ConnectionError(socket.gaierror(socket.EAI_AGAIN, "DNS unavailable"))
+
+    def tinyfish_response(*args, **kwargs):
+        return types.SimpleNamespace(status_code=tinyfish_status, text="", json=lambda: {"results": []})
+
+    monkeypatch.setattr(tinyfish_adapter, "_get_tinyfish_api_key", lambda: "test-key")
+    monkeypatch.setattr(tinyfish_adapter.requests, "get", offline if tinyfish_status is None else tinyfish_response)
+    monkeypatch.setenv("SEMANTIC_SCHOLAR_ENABLED", "false" if s2_state == "disabled" else "true")
+    manager = s2_api.SemanticScholarKeyManager()
+    if s2_state == "breaker-open":
+        monkeypatch.setattr(manager, "_circuit_open", lambda: True)
+    monkeypatch.setattr(s2_api, "s2_manager", manager)
+    s2_http_status = 200 if s2_state == "http-200" else 404
+    fake_get = offline if s2_state == "offline" else lambda *a, **kw: _FakeResp(s2_http_status)
+    monkeypatch.setattr(s2_api, "_get_s2_session", lambda: types.SimpleNamespace(get=fake_get))
+    monkeypatch.setattr(s2_api.time, "sleep", lambda seconds: pytest.fail(f"unexpected retry: {seconds}s"))
+
+    if expected_error:
+        with pytest.raises(expected_error) as raised:
+            s2_api.search_papers("topic", require_connection=True)
+        assert type(raised.value) is expected_error
+    else:
+        assert s2_api.search_papers("topic", require_connection=True) == []
 
 
 def test_s2_circuit_breaker_trips_and_fast_fails_during_cooldown(monkeypatch):
@@ -505,4 +586,3 @@ def test_hybrid_discovery_uses_configured_scholarly_max_results(monkeypatch):
     discovery._search_open_scholarly(["sample query"])
 
     assert captured_limits == [75]
-
