@@ -7,8 +7,9 @@ background-process cleanup that kills proc_* jobs on session handoff.
 import os
 import sys
 import subprocess
+from pathlib import Path
 
-HERE = "/Users/vivekanandsirohi/Desktop/antigravity/research-wiki"
+HERE = Path(__file__).resolve().parent
 LOG = os.path.join(HERE, "driver.detached.log")
 
 env = os.environ.copy()
