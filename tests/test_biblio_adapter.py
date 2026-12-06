@@ -1,6 +1,10 @@
 """Offline tests for the biblio-mcp adapter (no network, no node spawn)."""
 
+import sys
+from textwrap import dedent
+
 import biblio_adapter as adapter
+import pytest
 
 
 def test_disabled_channel_reports_unavailable(monkeypatch):
@@ -31,6 +35,69 @@ def test_tool_call_raises_when_unavailable(monkeypatch):
         pass
     else:
         raise AssertionError("expected RuntimeError when channel is disabled")
+
+
+@pytest.fixture
+def fake_biblio_server(monkeypatch, tmp_path):
+    script = tmp_path / "biblio_server.py"
+    script.write_text(dedent("""\
+        import json
+        import os
+        import sys
+        import time
+        from pathlib import Path
+
+        stall_at = os.environ.get("FAKE_BIBLIO_STALL_AT")
+
+        def maybe_stall(method):
+            if stall_at == method:
+                time.sleep(2)
+                Path(__file__).with_suffix(".resumed").touch()
+
+        request = json.loads(sys.stdin.readline())
+        assert request["method"] == "initialize"
+        maybe_stall("initialize")
+        print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": {}}), flush=True)
+
+        notification = json.loads(sys.stdin.readline())
+        assert notification["method"] == "notifications/initialized"
+        request = json.loads(sys.stdin.readline())
+        assert request["method"] == "tools/call"
+        assert request["params"] == {"name": "test_tool", "arguments": {"query": "a paper"}}
+        maybe_stall("tools/call")
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "result": {"content": [{"type": "text", "text": '{"answer": 42}'}]},
+        }), flush=True)
+        """), encoding="utf-8")
+    monkeypatch.setenv("BIBLIO_ENABLED", "true")
+    monkeypatch.setenv("BIBLIO_NODE_BIN", sys.executable)
+    monkeypatch.setenv("BIBLIO_SERVER_PATH", str(script))
+    monkeypatch.delenv("FAKE_BIBLIO_STALL_AT", raising=False)
+    return script.with_suffix(".resumed")
+
+
+@pytest.mark.parametrize(("stall_at", "configured", "timeout"), [
+    ("initialize", "1", None),
+    ("tools/call", "10", 1),
+])
+def test_tool_call_times_out(
+    fake_biblio_server, monkeypatch, stall_at, configured, timeout
+):
+    monkeypatch.setenv("FAKE_BIBLIO_STALL_AT", stall_at)
+    monkeypatch.setenv("BIBLIO_TIMEOUT_SECONDS", configured)
+
+    result = adapter.call_biblio_tool("test_tool", {"query": "a paper"}, timeout=timeout)
+
+    assert result == {"ok": False, "error": "biblio RPC failed: timed out after 1 seconds"}
+    assert not fake_biblio_server.exists()
+
+
+def test_tool_call_returns_response_within_timeout(fake_biblio_server):
+    result = adapter.call_biblio_tool("test_tool", {"query": "a paper"}, timeout=5)
+
+    assert result == {"ok": True, "data": {"answer": 42}}
 
 
 def test_search_helpers_fail_soft_without_network(monkeypatch):
