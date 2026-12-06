@@ -67,7 +67,11 @@ research-wiki/.corpus_crossref_cache.json
 *-api.md
 bynara.md
 research-wiki/raw/
-research-wiki/wiki/
+research-wiki/wiki/*
+!research-wiki/wiki/citation_network.json
+!research-wiki/wiki/source_stem_map.json
+!research-wiki/wiki/index.md
+!research-wiki/wiki/log.md
 research-wiki/benchmarks/sandbox/
 research-wiki/research_agent/output/
 research-wiki/generated_content/
