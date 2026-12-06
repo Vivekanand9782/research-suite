@@ -13,7 +13,8 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, NamedTuple, Sequence
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -51,7 +52,7 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "base_url": "https://api.hcnsec.cn/v1",
         "default_model": "kat-coder-pro-v2.5",
         "default_long_context_model": "kat-coder-pro-v2.5",
-        "env_key_names": ["HCN_SEC_API_KEYS", "HCN_SEC_API_KEY"],
+        "env_key_names": ["HCN_SEC_API_KEYS", "HCN_SEC_API_KEY", "HCNSEC_KEYS"],
         "active": False,
         "disabled": True,
         "disabled_reason": "HCN SEC (api.hcnsec.cn) unrouted / HTTP 401 authentication rejection. Archived as inactive.",
@@ -96,7 +97,7 @@ PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "base_url": "https://api.generalcompute.com/v1",
         "default_model": "minimax-m2.7",
         "default_long_context_model": "minimax-m2.7",
-        "env_key_names": ["LLM_API_KEYS", "LLM_API_KEY", "GENERAL_COMPUTE_API_KEYS", "OPENAI_API_KEY"],
+        "env_key_names": ["LLM_API_KEYS", "LLM_API_KEY"],
     },
     "bluesminds": {
         "name": "Bluesminds (Archived / Inactive)",
@@ -196,57 +197,91 @@ SUPPORTED_MODEL_PRESETS: frozenset[str] = frozenset(
 # 3. Dynamic Resolvers
 # ─────────────────────────────────────────────────────────────────────────────
 
-def get_provider() -> str:
-    """Return the active provider key (e.g. 'justwoker', 'openrouter', 'openai', 'gemini')."""
-    configured = os.environ.get("LLM_PROVIDER", "").strip().lower()
-    if configured and configured in PROVIDER_PRESETS:
-        return configured
+_BASE_URL_PROVIDERS = {
+    "LLM_BASE_URL": "custom",
+    "AEROLINK_BASE_URL": "custom",
+    "HCN_SEC_BASE_URL": "hcnsec",
+    "GENERAL_COMPUTE_BASE_URL": "general_compute",
+    "OPENAI_API_BASE": "openai",
+}
+_PROVIDER_HOSTS = {
+    urlsplit(preset["base_url"]).hostname: provider
+    for provider, preset in PROVIDER_PRESETS.items()
+    if provider != "custom"
+}
+_PROVIDER_HOSTS.update({
+    "api.groq.com": "groq",
+    "openrouter.ai": "openrouter",
+    "127.0.0.1": "ollama",
+})
 
-    explicit_base = (
-        os.environ.get("LLM_BASE_URL")
-        or os.environ.get("AEROLINK_BASE_URL")
-        or os.environ.get("HCN_SEC_BASE_URL")
-        or os.environ.get("GENERAL_COMPUTE_BASE_URL")
-        or os.environ.get("OPENAI_API_BASE")
-        or ""
-    ).lower()
 
-    if "bluesminds" in explicit_base:
-        return "bluesminds"
-    if "justwoker" in explicit_base:
-        return "justwoker"
-    if "generalcompute" in explicit_base:
-        return "general_compute"
-    if "hcnsec" in explicit_base:
-        return "hcnsec"
-    if "openrouter" in explicit_base:
-        return "openrouter"
-    if "api.openai.com" in explicit_base:
-        return "openai"
-    if "deepseek.com" in explicit_base:
-        return "deepseek"
-    if "groq.com" in explicit_base:
-        return "groq"
-    if "localhost:11434" in explicit_base or "127.0.0.1:11434" in explicit_base:
-        return "ollama"
+def get_provider_for_base_url(base_url: str) -> str | None:
+    """Validate an endpoint and detect its provider by exact hostname."""
+    if "\\" in base_url or any(char.isspace() for char in base_url):
+        raise ValueError("Invalid LLM base URL")
+    try:
+        parsed = urlsplit(base_url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("Invalid LLM base URL") from None
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None:
+        raise ValueError("Invalid LLM base URL")
+    provider = _PROVIDER_HOSTS.get(parsed.hostname)
+    if parsed.scheme == "http" and provider not in {None, "ollama"}:
+        raise ValueError("Cloud LLM provider endpoints require HTTPS")
+    if provider == "ollama" and port != 11434:
+        return None
+    return provider
 
-    return DEFAULT_PROVIDER
+
+class _ProviderRoute(NamedTuple):
+    provider: str
+    base_url: str
+    model_owner: str
+
+
+def _resolve_provider_route(environ: Mapping[str, str], *, require_valid_endpoint: bool = True) -> _ProviderRoute:
+    configured = environ.get("LLM_PROVIDER", "").strip().lower()
+    preset = PROVIDER_PRESETS.get(configured, PROVIDER_PRESETS["custom"])
+    for env_name, owner in _BASE_URL_PROVIDERS.items():
+        if configured and env_name != "LLM_BASE_URL" and configured != owner:
+            continue
+        base = environ.get(env_name, "").strip()
+        if not base:
+            continue
+        try:
+            host_provider = get_provider_for_base_url(base)
+        except ValueError:
+            if require_valid_endpoint:
+                raise
+            break
+        provider = host_provider or owner
+        if configured and provider != configured:
+            return _ProviderRoute("custom", base, "custom")
+        model_owner = "aerolink" if not host_provider and env_name == "AEROLINK_BASE_URL" else provider
+        return _ProviderRoute(provider, base, model_owner)
+    if configured:
+        return _ProviderRoute(configured, preset["base_url"], configured)
+    return _ProviderRoute(DEFAULT_PROVIDER, PROVIDER_PRESETS[DEFAULT_PROVIDER]["base_url"], DEFAULT_PROVIDER)
+
+
+def get_provider(
+    environ: Mapping[str, str] | None = None, *, require_valid_endpoint: bool = False,
+) -> str:
+    """Return the active provider for the selected endpoint."""
+    return _resolve_provider_route(
+        os.environ if environ is None else environ, require_valid_endpoint=require_valid_endpoint,
+    ).provider
 
 
 def get_base_url(endpoint: str = "") -> str:
     """Return normalized base URL or full endpoint URL."""
-    provider_name = get_provider()
-    preset_url = PROVIDER_PRESETS.get(provider_name, {}).get("base_url", "https://api.generalcompute.com/v1")
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    return _normalize_base_url(route.base_url, endpoint)
 
-    base = (
-        os.environ.get("LLM_BASE_URL")
-        or os.environ.get("AEROLINK_BASE_URL")
-        or os.environ.get("HCN_SEC_BASE_URL")
-        or os.environ.get("GENERAL_COMPUTE_BASE_URL")
-        or os.environ.get("OPENAI_API_BASE")
-        or preset_url
-    ).strip()
 
+def _normalize_base_url(base: str, endpoint: str) -> str:
     if base.endswith("/"):
         base = base[:-1]
 
@@ -263,36 +298,34 @@ def get_base_url(endpoint: str = "") -> str:
 
 def get_chat_completions_url() -> str:
     """Return the exact chat/completions endpoint URL."""
-    return get_base_url("chat/completions")
+    route = _resolve_provider_route(os.environ)
+    return _normalize_base_url(route.base_url, "chat/completions")
+
+
+_PROVIDER_MODEL_PREFIXES = {
+    "aerolink": "AEROLINK",
+    "hcnsec": "HCN_SEC",
+    "general_compute": "GENERAL_COMPUTE",
+    "openai": "OPENAI",
+}
+
+
+def _get_provider_model_override(provider: str, setting: str) -> str | None:
+    prefix = _PROVIDER_MODEL_PREFIXES.get(provider)
+    return os.environ.get(f"{prefix}_{setting}") if prefix else None
 
 
 def get_model(default: str | None = None) -> str:
-    """Return the active master model name across the entire workspace.
-    
-    Resolution order:
-    1. LLM_MODEL
-    2. AEROLINK_MODEL
-    3. HCN_SEC_MODEL
-    4. GENERAL_COMPUTE_MODEL
-    5. RAG_MODEL
-    6. RESEARCH_AGENT_MODEL
-    7. AI_MODEL
-    8. OPENAI_MODEL
-    9. Provider preset default model
-    10. FALLBACK_MODEL ('claude-opus-5-thinking')
-    """
-    provider_name = get_provider()
-    provider_default = PROVIDER_PRESETS.get(provider_name, {}).get("default_model", FALLBACK_MODEL)
+    """Resolve the neutral override, active provider override, or preset model."""
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    provider_default = PROVIDER_PRESETS.get(route.provider, {}).get("default_model", FALLBACK_MODEL)
 
     model = (
         os.environ.get("LLM_MODEL")
-        or os.environ.get("AEROLINK_MODEL")
-        or os.environ.get("HCN_SEC_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_MODEL")
+        or _get_provider_model_override(route.model_owner, "MODEL")
         or os.environ.get("RAG_MODEL")
         or os.environ.get("RESEARCH_AGENT_MODEL")
         or os.environ.get("AI_MODEL")
-        or os.environ.get("OPENAI_MODEL")
         or default
         or provider_default
         or FALLBACK_MODEL
@@ -303,14 +336,12 @@ def get_model(default: str | None = None) -> str:
 
 def get_long_context_model(default: str | None = None) -> str:
     """Return model used when context length is exceeded."""
-    provider_name = get_provider()
-    provider_default = PROVIDER_PRESETS.get(provider_name, {}).get("default_long_context_model", get_model())
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
+    provider_default = PROVIDER_PRESETS.get(route.provider, {}).get("default_long_context_model", get_model())
 
     return (
         os.environ.get("LLM_LONG_CONTEXT_MODEL")
-        or os.environ.get("AEROLINK_LONG_CONTEXT_MODEL")
-        or os.environ.get("HCN_SEC_LONG_CONTEXT_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL")
+        or _get_provider_model_override(route.model_owner, "LONG_CONTEXT_MODEL")
         or default
         or provider_default
         or get_model()
@@ -319,10 +350,11 @@ def get_long_context_model(default: str | None = None) -> str:
 
 def get_filter_model(default: str | None = None) -> str:
     """Return model used for fast filtering and ranking."""
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
     return (
         os.environ.get("LLM_FILTER_MODEL")
         or os.environ.get("PAPER_AGENT_FILTERING_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_FILTER_MODEL")
+        or _get_provider_model_override(route.model_owner, "FILTER_MODEL")
         or os.environ.get("FILTER_MODEL")
         or default
         or get_model()
@@ -331,39 +363,45 @@ def get_filter_model(default: str | None = None) -> str:
 
 def get_vision_model(default: str | None = None) -> str:
     """Return model used for multimodal / vision tasks."""
+    route = _resolve_provider_route(os.environ, require_valid_endpoint=False)
     return (
         os.environ.get("LLM_VISION_MODEL")
-        or os.environ.get("GENERAL_COMPUTE_VISION_MODEL")
+        or _get_provider_model_override(route.model_owner, "VISION_MODEL")
         or os.environ.get("VISION_MODEL")
         or default
         or get_model()
     ).strip()
 
 
-def get_api_keys() -> list[str]:
-    """Return list of valid API keys for round-robin rotation."""
-    provider_name = get_provider()
-    preset_keys = PROVIDER_PRESETS.get(provider_name, {}).get("env_key_names", [])
-    env_keys_to_check = [
-        *preset_keys,
-        "LLM_API_KEYS",
-        "LLM_API_KEY",
-        "JUSTWOKER_API_KEY",
-        "AEROLINK_API_KEYS",
-        "HCN_SEC_API_KEYS",
-        "GENERAL_COMPUTE_API_KEYS",
-        "GENERAL_COMPUTE_API_KEY",
-        "OPENAI_API_KEY",
-    ]
+def get_api_key_names(provider_name: str | None = None) -> list[str]:
+    """Return the credential variables accepted for a provider."""
+    preset = PROVIDER_PRESETS.get(provider_name or get_provider(), PROVIDER_PRESETS["custom"])
+    return preset["env_key_names"]
 
-    for env_name in env_keys_to_check:
-        raw_val = os.environ.get(env_name, "").strip()
+
+def get_api_keys() -> list[str]:
+    """Return the active provider's API keys for round-robin rotation."""
+    environ = os.environ.copy()
+    route = _resolve_provider_route(environ)
+    return _read_provider_keys(route.provider, environ)
+
+
+def _read_provider_keys(provider: str, environ: Mapping[str, str]) -> list[str]:
+    for env_name in get_api_key_names(provider):
+        raw_val = environ.get(env_name, "").strip()
         if raw_val:
             keys = [k.strip() for k in re.split(r"[,;\s]+", raw_val) if k.strip()]
             if keys:
                 return keys
 
     return []
+
+
+def get_request_credentials() -> tuple[str, list[str]]:
+    """Resolve a completion URL and its keys from the same settings."""
+    environ = os.environ.copy()
+    route = _resolve_provider_route(environ)
+    return _normalize_base_url(route.base_url, "chat/completions"), _read_provider_keys(route.provider, environ)
 
 
 def get_primary_api_key() -> str:
