@@ -67,6 +67,50 @@ python3 src/main.py scrape-hybrid "genome editing for nitrogen fixation in cerea
 
 ---
 
+## Run the research pipeline from a coding agent
+
+After completing the Quickstart, open this repository in your agent and make sure its terminal can find `paper-agent` and `rag-query` from the configured Python environment. Use `/research` with a topic and, optionally, a more specific Wiki question after `|`:
+
+```text
+/research wheat preharvest sprouting
+/research wheat preharvest sprouting | Which genetic markers are most consistently associated with resistance?
+```
+
+Without a question, the topic doubles as the Wiki query. The command searches for papers, downloads approved PDFs, and ingests available PDFs before querying. If discovery or ingestion exits with an error, the query does not run. The query searches the entire Wiki, including any papers already in it; the agent cites the papers that support its answer.
+
+Each topic has its own directory under `pipeline_output/hybrid_discovery/` for reports and checkpoints. Running the same topic again uses the same directory, even if the Wiki question changes.
+
+| Coding agent | How to invoke it |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `/research` from the project commands. |
+| [Cursor / Grok Build desktop](https://cursor.com/docs/skills) | Type `/` and select `research` (command or project skill). |
+| [Grok Build terminal](https://docs.grok.com/build/features/skills-plugins-marketplaces) | Select `/research` from the project skills. |
+| [Gemini CLI](https://geminicli.com/docs/cli/custom-commands/) | `/research` from the project commands. |
+| [GitHub Copilot in VS Code](https://code.visualstudio.com/docs/copilot/customization/agent-skills) | Select `/research` in chat. The project skill is intended for the Copilot harness; the [prompt file](https://code.visualstudio.com/docs/copilot/customization/prompt-files) also supports the legacy Local harness. |
+| [GitHub Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills) | Invoke the `/research` project skill. |
+| [Windsurf / Cascade](https://docs.windsurf.com/windsurf/cascade/workflows) | Select `/research` from the workspace workflows. |
+| [OpenCode](https://opencode.ai/docs/commands/) | `/research` from the project commands. |
+| [Qwen Code](https://qwenlm.github.io/qwen-code-docs/en/users/features/commands/) | `/research` from the project commands. |
+| [Kiro IDE and CLI](https://kiro.dev/docs/skills) | Select `/research` from the workspace skills. |
+| [Google Antigravity](https://antigravity.google/docs/migration/workflows-to-skills/) | `/research` from the workspace skills. |
+| [Codex CLI or IDE](https://developers.openai.com/codex/skills) | Type `$research` or select `research` from `/skills`. For a direct slash command, see the optional setup below. |
+| [Amp](https://ampcode.com/docs/prompting#mentioning-skills) | Say `Use the research skill: <topic> \| <question>`. Amp uses skills rather than custom slash commands. |
+
+For the [legacy Codex slash prompt](https://developers.openai.com/codex/custom-prompts/), copy the template to your personal prompts directory from the repository root, then start a new Codex session in this repository and type `/prompts:research <topic> | <question>`:
+
+```bash
+mkdir -p "$HOME/.codex/prompts"
+cp -i .codex/prompts/research.md "$HOME/.codex/prompts/research.md"
+```
+
+For other agents with terminal access, or to run the same pipeline directly, use this from the repository root (omit the second argument to query the topic):
+
+```bash
+python scripts/research_pipeline.py -- "wheat preharvest sprouting" "Which genetic markers are most consistently associated with resistance?"
+```
+
+---
+
 ## Command Quick Reference
 
 | Command | Subcommand / Syntax | Primary Function |
