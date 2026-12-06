@@ -14,7 +14,7 @@ Usage::
 
     python3 ingest_parallel.py                       # default: ../data, 5 workers
     python3 ingest_parallel.py --pdf-folder /path/to/pdfs
-    python3 ingest_parallel.py --workers 3 --skip-summary
+    python3 ingest_parallel.py --workers 3
     python3 ingest_parallel.py --dry-run             # show plan, don't process
     python3 ingest_parallel.py --force               # ignore cache + existing .md
 """
@@ -28,7 +28,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pdf_extractor import ResearchPaperExtractor, paper_id_for
+from pdf_extractor import ResearchPaperExtractor, find_pdf_files, paper_id_for
 from pipeline_state import PipelineState, fingerprint_file, pipeline_job_lock
 
 # Bump these to bust the cache after a prompt or extractor change.
@@ -46,12 +46,11 @@ def _topic_for(pdf_path: Path, root: Path) -> str:
     return pdf_path.parent.name
 
 
-def _version_tokens(skip_summary: bool, skip_pageindex: bool, paper_id: str) -> list[str]:
+def _version_tokens(skip_summary: bool, paper_id: str) -> list[str]:
     return [
         EXTRACTOR_VERSION,
         RAW_PREPASS_VERSION,
         SUMMARY_PROMPT_VERSION if not skip_summary else "summary:skipped",
-        "pageindex:on" if not skip_pageindex else "pageindex:off",
         f"paper-id:{paper_id}",
     ]
 
@@ -90,7 +89,7 @@ def _canonical(path: Path) -> str:
     return str(path.expanduser().resolve())
 
 
-def _run_fingerprint_map(pdfs: list[Path], pdf_root: Path, skip_summary: bool, skip_pageindex: bool) -> dict[Path, dict[str, str]]:
+def _run_fingerprint_map(pdfs: list[Path], pdf_root: Path, skip_summary: bool) -> dict[Path, dict[str, str]]:
     """Compute both phase fingerprints once, guarded by immutable stat stamps."""
     out: dict[Path, dict[str, str]] = {}
     for pdf in pdfs:
@@ -104,7 +103,7 @@ def _run_fingerprint_map(pdfs: list[Path], pdf_root: Path, skip_summary: bool, s
         else:
             try:
                 raw_fp = fingerprint_file(pdf, RAW_PREPASS_VERSION, f"paper-id:{pid}")
-                ingest_fp = fingerprint_file(pdf, *_version_tokens(skip_summary, skip_pageindex, pid))
+                ingest_fp = fingerprint_file(pdf, *_version_tokens(skip_summary, pid))
             except OSError as exc:
                 input_error = str(exc)
         after = _stat_stamp(pdf)
@@ -113,8 +112,7 @@ def _run_fingerprint_map(pdfs: list[Path], pdf_root: Path, skip_summary: bool, s
         raw_key = f"{pid}|{RAW_PREPASS_VERSION}|{raw_fp}"
         ingest_key = (
             f"{pid}|{EXTRACTOR_VERSION}|{RAW_PREPASS_VERSION}|"
-            f"{'summary' if not skip_summary else 'skip-summary'}|"
-            f"{'pageindex' if not skip_pageindex else 'skip-pageindex'}|{ingest_fp}"
+            f"{'summary' if not skip_summary else 'skip-summary'}|{ingest_fp}"
         )
         out[pdf] = {
             "paper_id": pid,
@@ -135,7 +133,6 @@ def _artifact_paths(extractor: ResearchPaperExtractor, pdf_path: Path, paper_id:
         "raw": extractor.text_folder / f"{paper_id}.md",
         "summary": extractor.output_folder / "uncategorized" / f"{paper_id}.md",
         "sidecar": extractor.text_folder / f"{paper_id}.summary.json",
-        "tree": Path(__file__).resolve().parent.parent / "PageIndex" / "extracted_trees" / f"{paper_id}.tree.json",
     }
 
 
@@ -152,11 +149,9 @@ def _outputs_valid(
     paths: dict[str, Path],
     *,
     skip_summary: bool,
-    skip_pageindex: bool,
     allow_no_text: bool = False,
     input_fingerprint: str | None = None,
     raw_fingerprint: str | None = None,
-    require_tree: bool | None = None,
 ) -> bool:
     """Validate ownership of mutable canonical artifacts by exact file stamps.
 
@@ -173,12 +168,12 @@ def _outputs_valid(
     if raw_fingerprint is not None and payload.get("raw_input_fingerprint") != raw_fingerprint:
         return False
     flags = payload.get("flags")
-    if flags != {"skip_summary": bool(skip_summary), "skip_pageindex": bool(skip_pageindex)}:
+    if flags != {"skip_summary": bool(skip_summary)}:
         return False
     recorded_paths = payload.get("paths")
     if not isinstance(recorded_paths, dict):
         return False
-    for name in ("raw", "summary", "tree", "sidecar"):
+    for name in ("raw", "summary", "sidecar"):
         expected = paths.get(name)
         if expected is not None and recorded_paths.get(name) != _canonical(expected):
             return False
@@ -203,10 +198,6 @@ def _outputs_valid(
         return False
     if not skip_summary and not valid_required("summary"):
         return False
-    if require_tree is None:
-        require_tree = not skip_pageindex
-    if require_tree and not valid_required("tree"):
-        return False
     # The summary JSON sidecar is optional for successful single-stage summaries.
     # If a completion did produce it, validate its ownership too; absence is fine.
     sidecar_stamp = stamps.get("sidecar")
@@ -223,7 +214,6 @@ def _checkpoint_payload(
     *,
     raw_phase: bool,
     skip_summary: bool,
-    skip_pageindex: bool,
     no_text: bool = False,
 ) -> dict:
     """Small durable checkpoint: paths, stamps, fingerprints, and flags only."""
@@ -233,14 +223,14 @@ def _checkpoint_payload(
         "input_fingerprint": ids["raw_fp"] if raw_phase else ids["ingest_fp"],
         "raw_input_fingerprint": ids["raw_fp"],
         "ingest_input_fingerprint": ids["ingest_fp"],
-        "flags": {"skip_summary": bool(skip_summary), "skip_pageindex": bool(skip_pageindex)},
+        "flags": {"skip_summary": bool(skip_summary)},
         "paths": {name: _canonical(path) for name, path in paths.items() if isinstance(path, Path)},
         "stamps": {},
     }
     if no_text:
         payload["skipped_no_text"] = True
         return payload
-    for name in ("raw", "summary", "tree", "sidecar"):
+    for name in ("raw", "summary", "sidecar"):
         if raw_phase and name == "sidecar":
             continue
         path = paths.get(name)
@@ -260,7 +250,7 @@ def _ingest_slot(paths: dict[str, Path]) -> str:
 
 
 def _process_one(extractor: ResearchPaperExtractor, pdf_path: Path,
-                 skip_summary: bool, skip_pageindex: bool = False,
+                 skip_summary: bool,
                  paper_id: str | None = None, force_raw: bool = False,
                  pdf_fingerprint: str | None = None) -> tuple[str, dict | None]:
     """Synchronous worker — called via run_in_executor."""
@@ -270,7 +260,6 @@ def _process_one(extractor: ResearchPaperExtractor, pdf_path: Path,
             pdf_path,
             topic,
             skip_summary=skip_summary,
-            skip_pageindex=skip_pageindex,
             paper_id=paper_id,
             force_raw=force_raw,
             pdf_fingerprint=pdf_fingerprint,
@@ -294,19 +283,12 @@ def _process_one(extractor: ResearchPaperExtractor, pdf_path: Path,
         # A failed paper is an error for process exit status; silently exiting 0
         # made large batches look successful even when every paper failed.
         return ("error", details)
-    if not skip_summary and "ai_structured_summary" in data:
-        pid = paper_id or data.get("paper_id") or paper_id_for(pdf_path, extractor.pdf_folder)
-        md_file = extractor.output_folder / "uncategorized" / f"{pid}.md"
-        try:
-            extractor.update_wiki_indexes(pid, md_file, data["ai_structured_summary"])
-        except Exception as exc:
-            return ("error", {"pdf": str(pdf_path), "error": f"index update failed: {exc}"})
     return ("ok", data)
 
 
 async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                     state: PipelineState, workers: int, skip_summary: bool,
-                    force: bool, dry_run: bool, skip_pageindex: bool = False,
+                    force: bool, dry_run: bool,
                     fp_map: dict[Path, dict[str, str]] | None = None,
                     prepass_used: bool = False) -> dict:
     """Schedule PDFs, validating mutable artifact ownership before cache use."""
@@ -318,7 +300,7 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                "skipped_existing": 0, "skipped_no_text": 0,
                "deferred_provider": 0, "errors": []}
     started = time.monotonic()
-    fp_map = fp_map or _run_fingerprint_map(pdfs, extractor.pdf_folder, skip_summary, skip_pageindex)
+    fp_map = fp_map or _run_fingerprint_map(pdfs, extractor.pdf_folder, skip_summary)
     terminal_lines: list[str] = []
 
     def defer(pdf_path: Path) -> None:
@@ -354,7 +336,6 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                     paper_id,
                     paths,
                     skip_summary=skip_summary,
-                    skip_pageindex=skip_pageindex,
                     allow_no_text=True,
                     input_fingerprint=ids["ingest_fp"],
                     raw_fingerprint=ids["raw_fp"],
@@ -369,11 +350,9 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                 paper_id,
                 paths,
                 skip_summary=True,
-                skip_pageindex=skip_pageindex,
                 allow_no_text=False,
                 input_fingerprint=ids["raw_fp"],
                 raw_fingerprint=ids["raw_fp"],
-                require_tree=False,
             )
             force_raw = not raw_valid
             cached_raw_stamp = _stat_stamp(paths["raw"]) if (raw_valid and not force_raw) else None
@@ -387,7 +366,6 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                     extractor,
                     pdf_path,
                     skip_summary,
-                    skip_pageindex,
                     paper_id,
                     force_raw,
                     ids["ingest_fp"],
@@ -410,20 +388,19 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
             if (payload or {}).get("raw_refreshed"):
                 raw_payload = _checkpoint_payload(
                     ids, paths, raw_phase=True,
-                    skip_summary=True, skip_pageindex=skip_pageindex,
+                    skip_summary=True,
                 )
                 if _outputs_valid(
                     raw_payload, paper_id, paths,
-                    skip_summary=True, skip_pageindex=skip_pageindex,
+                    skip_summary=True,
                     input_fingerprint=ids["raw_fp"],
                     raw_fingerprint=ids["raw_fp"],
-                    require_tree=False,
                 ):
                     state.mark_done("raw_prepass", _raw_slot(paths), payload=raw_payload)
 
             completion = _checkpoint_payload(
                 ids, paths, raw_phase=False,
-                skip_summary=skip_summary, skip_pageindex=skip_pageindex,
+                skip_summary=skip_summary,
                 no_text=(status == "no_text"),
             )
             sidecar_stamp_after = completion.get("stamps", {}).get("sidecar")
@@ -435,7 +412,6 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
                 paper_id,
                 paths,
                 skip_summary=skip_summary,
-                skip_pageindex=skip_pageindex,
                 allow_no_text=True,
                 input_fingerprint=ids["ingest_fp"],
                 raw_fingerprint=ids["raw_fp"],
@@ -443,8 +419,7 @@ async def _run_all(pdfs: list[Path], extractor: ResearchPaperExtractor,
             if status == "ok" and valid_outputs:
                 state.mark_done("ingest", _ingest_slot(paths), payload=completion)
                 results["ok"] += 1
-                tree_note = f" [tree: {Path(payload['pageindex_tree']).name}]" if (payload and payload.get("pageindex_tree")) else ""
-                print(f"  [{idx + 1:>4}/{len(pdfs)}] ✓     {pdf_path.name}  ({dt:.1f}s){tree_note}")
+                print(f"  [{idx + 1:>4}/{len(pdfs)}] ✓     {pdf_path.name}  ({dt:.1f}s)")
                 terminal_lines.append(f"__DONE__\t{pdf_path.resolve()}")
             elif status == "no_text" and valid_outputs:
                 state.mark_done("ingest", _ingest_slot(paths), payload=completion)
@@ -524,10 +499,9 @@ RAW_PREPASS_VERSION = "raw-prepass:v10-digital-fidelity"
 def _bulk_raw_prepass(extractor: ResearchPaperExtractor, pdfs: list[Path],
                      batch_workers: int,
                      force: bool, state: PipelineState | None = None,
-                     skip_pageindex: bool = False,
                      fp_map: dict[Path, dict[str, str]] | None = None) -> dict:
     """Extract raw markdown for all PDFs before the AI worker pool starts."""
-    fp_map = fp_map or _run_fingerprint_map(pdfs, extractor.pdf_folder, True, skip_pageindex)
+    fp_map = fp_map or _run_fingerprint_map(pdfs, extractor.pdf_folder, True)
     plan = []
     input_deferred = 0
     for pdf_path in pdfs:
@@ -546,11 +520,9 @@ def _bulk_raw_prepass(extractor: ResearchPaperExtractor, pdfs: list[Path],
                 paper_id,
                 paths,
                 skip_summary=True,
-                skip_pageindex=skip_pageindex,
                 allow_no_text=False,
                 input_fingerprint=ids["raw_fp"],
                 raw_fingerprint=ids["raw_fp"],
-                require_tree=False,
             )
         if not cache_hit:
             if force and state is not None:
@@ -576,35 +548,20 @@ def _bulk_raw_prepass(extractor: ResearchPaperExtractor, pdfs: list[Path],
             print(f"  ✗ pre-pass failed: {pdf_path.name}: {exc}")
             return (pdf_path, None, False)
         elapsed = time.monotonic() - t_start
-        tree_payload = None
-        if md and not skip_pageindex:
-            try:
-                from pageindex_ingest_hook import hook_pageindex_index
-                tree_payload = hook_pageindex_index(
-                    pdf_path,
-                    md_path=text_path,
-                    paper_id=paper_id,
-                    pdf_fingerprint=ids["ingest_fp"],
-                )
-            except Exception:
-                tree_payload = None
         payload = _checkpoint_payload(
             ids,
             paths,
             raw_phase=True,
             skip_summary=True,
-            skip_pageindex=skip_pageindex,
         )
         ok = bool(md) and _stat_matches(pdf_path, ids.get("stat")) and _outputs_valid(
             payload,
             paper_id,
             paths,
             skip_summary=True,
-            skip_pageindex=skip_pageindex,
             allow_no_text=False,
             input_fingerprint=ids["raw_fp"],
             raw_fingerprint=ids["raw_fp"],
-            require_tree=False,
         )
         if ok:
             print(f"  ✓ pre-pass: {pdf_path.name} ({elapsed:.1f}s)")
@@ -643,19 +600,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--text-folder", default=str(DEFAULT_TEXT_FOLDER),
                         help="Where raw extracted markdown lands (default raw/papers)")
     parser.add_argument("--workers", type=int, default=7,
-                        help="Max concurrent PDFs in the AI phase (default 7; "
-                             "7 workers × 7 GC keys = 1 worker/key, well within "
-                             "1M TPM / 100 RPM per key limits)")
-    parser.add_argument("--skip-summary", action="store_true",
-                        help="Run extraction phases only; skip the LLM summary phase")
+                        help="Max concurrent PDFs (default 7)")
     parser.add_argument("--force", action="store_true",
                         help="Ignore the fingerprint cache and existing markdown files")
     parser.add_argument("--limit", type=int, default=0,
                         help="Process at most N PDFs (0 = no limit). Useful for smoke tests.")
     parser.add_argument("--dry-run", action="store_true",
                         help="List what would be processed without doing the work")
-    parser.add_argument("--no-rollup", action="store_true",
-                        help="Skip the automatic seed-page summary rollup that runs after ingest")
     # Bulk pre-pass tuning. Defaults are tuned for a ~10-core machine.
     parser.add_argument("--skip-prepass", action="store_true",
                         help="Skip the bulk raw pre-pass. "
@@ -664,8 +615,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-workers", type=int, default=12,
                         help="Max concurrent extractions in the pre-pass (default 12; "
                              "cap at 12 workers per taste guidance).")
-    parser.add_argument("--skip-pageindex", action="store_true",
-                        help="Skip PageIndex hierarchical tree generation")
     parser.add_argument("pdf_files", nargs="*", default=[],
                         help="Specific PDF files to process (overrides --pdf-folder directory scan)")
     args = parser.parse_args(argv)
@@ -683,7 +632,7 @@ def main(argv: list[str] | None = None) -> int:
         if not pdf_root.exists():
             print(f"ERROR: pdf folder not found: {pdf_root}", file=sys.stderr)
             return 2
-        pdfs = sorted(pdf_root.rglob("*.pdf"))
+        pdfs = find_pdf_files(pdf_root)
         if args.limit > 0:
             pdfs = pdfs[:args.limit]
 
@@ -702,7 +651,7 @@ def main(argv: list[str] | None = None) -> int:
 
     state_path = _state_path_for_output(args.output_folder)
     with pipeline_job_lock(state_path):
-        fp_map = _run_fingerprint_map(pdfs, pdf_root, args.skip_summary, args.skip_pageindex)
+        fp_map = _run_fingerprint_map(pdfs, pdf_root, True)
         return_code = _run_locked_job(args, pdfs, pdf_root, fp_map, state_path)
     return return_code
 
@@ -719,8 +668,6 @@ def _run_locked_job(args, pdfs: list[Path], pdf_root: Path, fp_map: dict[Path, d
     print(f"Output folder  : {args.output_folder}")
     print(f"Workers (AI)   : {args.workers}")
     print(f"Force          : {args.force}")
-    print(f"Skip summary   : {args.skip_summary}")
-    print(f"Skip pageindex : {args.skip_pageindex}")
     print(f"Skip prepass   : {args.skip_prepass}")
     if not args.skip_prepass:
         print(f"Prepass        : LiteParse/OCRia-nano (Datalab API/4llm fallback), workers={args.batch_workers}")
@@ -729,9 +676,8 @@ def _run_locked_job(args, pdfs: list[Path], pdf_root: Path, fp_map: dict[Path, d
     print()
 
     # Phase 1: bulk-extract raw markdown via the shared extractor
-    # (LiteParse/OCRia-nano, Datalab API/4llm fallback). After this returns, every PDF has a .md
-    # file, so the per-PDF AI worker pool below skips extraction and just does
-    # summary + seed pages.
+    # (LiteParse/OCRia-nano, Datalab API/4llm fallback). Extracted markdown is
+    # what the raw passage index and RAG pipeline consume.
     prepass_summary = {"prepass_total": 0, "prepass_to_extract": 0,
                        "prepass_ok": 0, "prepass_failed": 0, "prepass_seconds": 0.0}
     if not args.skip_prepass:
@@ -740,12 +686,11 @@ def _run_locked_job(args, pdfs: list[Path], pdf_root: Path, fp_map: dict[Path, d
             batch_workers=args.batch_workers,
             force=args.force,
             state=state,
-            skip_pageindex=args.skip_pageindex,
             fp_map=fp_map,
         )
 
     results = asyncio.run(_run_all(
-        pdfs, extractor, state, args.workers, args.skip_summary, args.force, False, args.skip_pageindex, fp_map,
+        pdfs, extractor, state, args.workers, True, args.force, False, fp_map,
         prepass_used=not args.skip_prepass,
     ))
 
@@ -763,27 +708,12 @@ def _run_locked_job(args, pdfs: list[Path], pdf_root: Path, fp_map: dict[Path, d
     print(f" Skipped (cache)  : {results['skipped_cache']}")
     print(f" Skipped (exists) : {results['skipped_existing']}")
     print(f" Skipped (no text): {results['skipped_no_text']}")
-    print(f" PageIndex synced : {'Disabled (--skip-pageindex)' if args.skip_pageindex else 'Enabled (PageIndex/extracted_trees/)'}")
     print(f" Wall time        : {results['wall_seconds']}s")
     if results["errors"]:
         print("\nFirst errors:")
         for e in results["errors"][:5]:
             print(f"  - {Path(e['pdf']).name}: {e['error']}")
     print("=" * 50)
-
-    # Auto-rollup: refresh the **Summary** of seed pages this run touched, so an
-    # entity newly cited by this batch gets its cross-source summary updated
-    # without a separate command. Fingerprint-gated in run_rollup, so only pages
-    # whose findings actually changed cost an LLM call.
-    if (not args.dry_run and not args.skip_summary and not args.no_rollup
-            and results["ok"] > 0):
-        seed_pages = [p for p in getattr(extractor, "_run_touched_files", set())
-                      if p.parent.name in ("entities", "concepts")]
-        if seed_pages:
-            print(f"\n🔄 Rolling up {len(seed_pages)} touched seed pages (only those with new findings)...")
-            from rollup_summaries import run_rollup
-            r = run_rollup(apply=True, workers=args.workers, pages=seed_pages)
-            print(f" Rolled up {r['done']}; {r['skipped']} unchanged; {r['failed']} failed.")
 
     return 0 if results["error"] == 0 else 1
 

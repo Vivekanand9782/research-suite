@@ -31,23 +31,17 @@ os.environ["MPLCONFIGDIR"] = os.path.join(tempfile.gettempdir(), "matplotlib")
 
 # --- Unified LLM Hub Settings ---
 # All scripts route through llm_config. Legacy names preserved for backward compatibility.
-GENERAL_COMPUTE_BASE_URL = llm_config.get_base_url()
 GENERAL_COMPUTE_MODEL = llm_config.get_model()
 GENERAL_COMPUTE_LONG_CONTEXT_MODEL = llm_config.get_long_context_model()
 
 # Compatibility names consumed by existing Research Wiki callers.
 AI_MODEL = GENERAL_COMPUTE_MODEL
 FILTER_MODEL = llm_config.get_filter_model()
-VISION_MODEL = llm_config.get_vision_model()
 
 # --- API Politeness / Identity ---
 # Your email is used for Crossref, Unpaywall, and OpenAlex.
 # Load from environment variable to avoid hardcoding PII
 DEFAULT_EMAIL = os.environ.get("DEFAULT_EMAIL", "")
-
-# --- Performance Settings ---
-DEFAULT_WORKERS = 7
-DEFAULT_REC_LIMIT = 5
 
 # Bound transport attempts independently of higher-level summary/repair passes.
 # Five attempts with 2/4/8/16-second backoff gives a transient provider outage
@@ -112,16 +106,6 @@ GENERAL_COMPUTE_OUTAGE_COOLDOWN_SECONDS = max(
 )
 
 # --- Feature flags ---
-# Two-stage extraction: Stage A asks the LLM for a JSON payload conforming
-# to prompts.SUMMARY_JSON_SCHEMA; Stage B (renderer.py) deterministically
-# turns the JSON into the final wiki Markdown. Adds wikilink
-# canonicalisation against wiki_vocabulary, evidence-quote footnotes, and
-# paper-type-aware section variants. False ships the legacy single-call
-# Markdown path (Tasks 1-6 still apply: strict validator, DOI injection,
-# placeholder removal, table awareness). Flip to True after the Task 11
-# A/B benchmark confirms no regressions.
-USE_TWO_STAGE_EXTRACTION = True
-
 # Digital embedded-text primary extraction (digital_pdf_extractor.py).
 # Extracts clean PDFs via PyMuPDF geometry, pdfplumber ruled grids, and
 # booktabs rule-triplet parsing while explicitly flagging scanned / 3 Tr /
@@ -158,37 +142,3 @@ LITEPARSE_RESORT = os.environ.get("RESEARCH_WIKI_LITEPARSE_RESORT", "1") == "1"
 # Strip bibliography sections from extracted markdown before saving —
 # reference lists are retrieval noise (other papers' titles/authors/DOIs).
 STRIP_REFERENCES = os.environ.get("RESEARCH_WIKI_STRIP_REFERENCES", "1") == "1"
-
-# ───────────────────────────────────────────────────────────────
-#  Hallucination verification
-# ───────────────────────────────────────────────────────────────
-
-# Minimum fraction of factual sentences that must be verified as exact
-# substrings of the raw source text before a summary is accepted.
-# Environment variable: HALLUCINATION_CONFIDENCE_THRESHOLD
-HALLUCINATION_CONFIDENCE_THRESHOLD = float(
-    os.environ.get("HALLUCINATION_CONFIDENCE_THRESHOLD", "0.90")
-)
-
-# Maximum repair attempts when hallucination confidence is below the
-# threshold. Environment variable: MAX_HALLUCINATION_REPAIR_RETRIES
-MAX_HALLUCINATION_REPAIR_RETRIES = int(
-    os.environ.get("MAX_HALLUCINATION_REPAIR_RETRIES", "2")
-)
-
-# ───────────────────────────────────────────────────────────────
-#  Retrieval-answer grounding (research_agent)
-# ───────────────────────────────────────────────────────────────
-
-# Minimum grounded-sentence fraction. The answer gate also rejects any
-# unsupported sentence, so legacy values below 1.0 cannot bypass that check.
-RETRIEVAL_GROUNDING_THRESHOLD = float(
-    os.environ.get("RETRIEVAL_GROUNDING_THRESHOLD", "1.0")
-)
-
-# Maximum re-synthesis attempts when a retrieval answer fails the grounding
-# or citation-existence checks. Environment variable:
-# RETRIEVAL_GROUNDING_MAX_RETRIES
-RETRIEVAL_GROUNDING_MAX_RETRIES = int(
-    os.environ.get("RETRIEVAL_GROUNDING_MAX_RETRIES", "2")
-)

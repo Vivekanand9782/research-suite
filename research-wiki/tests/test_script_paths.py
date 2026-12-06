@@ -16,24 +16,6 @@ def checkout(tmp_path):
     return wiki
 
 
-def test_build_summary_reads_raw_paper_next_to_script(checkout, tmp_path):
-    script = checkout / "build_summary.py"
-    shutil.copyfile(WIKI_ROOT / script.name, script)
-    raw = checkout / "raw/papers/vpc_transgene_free"
-    raw.mkdir(parents=True)
-    paper = (
-        "Ana_Luisa_Garcia-Oliveira_2025_The_importance_of_genotyping_within_the_"
-        "climate-smart_plant_breeding_value_chain_3c3050f9fd.md"
-    )
-    (raw / paper).write_text("", encoding="utf-8")
-
-    result = subprocess.run(
-        [sys.executable, str(script)], cwd=tmp_path, check=True, capture_output=True, text=True
-    )
-
-    assert "All quotes verified:" in result.stdout
-
-
 def test_dispatch_uses_home_for_spec_and_checkout_for_chunks(checkout, tmp_path, monkeypatch):
     script = checkout / "dispatch_batch.py"
     shutil.copyfile(WIKI_ROOT / script.name, script)

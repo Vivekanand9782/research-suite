@@ -28,7 +28,7 @@ from pathlib import Path
 # sentence_verifier + its renderer dependency live at the research-wiki root.
 # Ensure it is importable even if this module is imported before wiki_tools.
 _RESEARCH_WIKI = (
-    Path(os.environ.get("ANTIGRAVITY_ROOT", Path.home() / "Desktop" / "antigravity"))
+    Path(os.environ.get("ANTIGRAVITY_ROOT", Path(__file__).resolve().parents[2]))
     / "research-wiki"
 )
 if str(_RESEARCH_WIKI) not in sys.path:

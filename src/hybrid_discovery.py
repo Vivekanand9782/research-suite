@@ -1579,7 +1579,6 @@ Rules:
         final_threshold: int = 80,
         include_citations: bool = True,
         non_interactive: bool = False,
-        run_synthesis: bool = True,
         paper_search_mcp_enabled: Optional[bool] = None,
         paper_search_mcp_sources: Optional[Union[str, Sequence[str]]] = None,
     ) -> Tuple[List[Dict], Dict]:
@@ -2760,52 +2759,6 @@ Rules:
             f"{len(review_papers)} review, {len(rejected_papers)} reject "
             f"(auto-download threshold {effective_download_threshold})."
         )
-
-        # ── ASTA Synthesis Integration (Parallel) ────────────────────────
-        print("\n" + "─" * 80)
-        print("ASTA AGENTS: Parallel Literature Synthesis & Analysis")
-        print("─" * 80)
-
-        # Deep-copy papers for synthesis agents — ASTA ScholarQA's
-        # rank_papers() mutates title_relevance_score in-place, which would
-        # overwrite the Stage 2 scores and corrupt the download filter in main.py.
-        import copy
-        synthesis_papers = copy.deepcopy(final_papers)
-
-        def _run_asta_table():
-            try:
-                import asta_adapter
-                table_builder = asta_adapter.AstaTableBuilder()
-                matrix_md = table_builder.build_comparison_table(synthesis_papers, research_question)
-                matrix_file = os.path.join(output_dir, "asta_comparative_table.md")
-                with open(matrix_file, "w", encoding="utf-8") as f:
-                    f.write(matrix_md)
-                return "  [+] Saved ASTA Comparative Table → " + matrix_file
-            except Exception as e:
-                return f"  [!] ASTA Table skipped/errored: {e}"
-
-        def _run_asta_scholarqa():
-            try:
-                import asta_adapter
-                scholarqa = asta_adapter.AstaScholarQASynthesizer()
-                synthesis_md = scholarqa.synthesize(research_question, synthesis_papers)
-                synthesis_file = os.path.join(output_dir, "asta_scholarqa_synthesis.md")
-                with open(synthesis_file, "w", encoding="utf-8") as f:
-                    f.write(synthesis_md)
-                return "  [+] Saved ASTA ScholarQA Synthesis → " + synthesis_file
-            except Exception as e:
-                return f"  [!] ASTA ScholarQA skipped/errored: {e}"
-
-        if run_synthesis:
-            with ThreadPoolExecutor(max_workers=2) as synth_executor:
-                synth_futures = [
-                    synth_executor.submit(_run_asta_table),
-                    synth_executor.submit(_run_asta_scholarqa),
-                ]
-                for sf in as_completed(synth_futures):
-                    print(sf.result())
-        else:
-            print("  [*] Synthesis agents skipped (pass --synthesize to enable ASTA analysis).")
 
         # ─────────────────────────────────────────────────────────────────────
         # SUMMARY

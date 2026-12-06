@@ -184,8 +184,6 @@ def ingest_pdfs(
     *,
     pdf_folder: str | Path | None = None,
     workers: int | None = None,
-    skip_summary: bool = False,
-    skip_pageindex: bool = False,
     output_folder: str | Path | None = None,
     text_folder: str | Path | None = None,
     python_bin: str | Path | None = None,
@@ -226,10 +224,6 @@ def ingest_pdfs(
         command.extend(["--text-folder", str(Path(text_folder).expanduser().resolve())])
     if workers is not None:
         command.extend(["--workers", str(max(1, int(workers)))])
-    if skip_summary:
-        command.append("--skip-summary")
-    if skip_pageindex:
-        command.append("--skip-pageindex")
     command.extend(str(path) for path in paths)
 
     return subprocess.run(command, cwd=str(wiki_root), check=False).returncode

@@ -455,7 +455,7 @@ def _metadata_block(api_metadata: dict | None, extracted_doi: str | None) -> str
     )
 
 
-def _tables_block(tables: list[dict] | None, *, paper_stem: str | None = None) -> str:
+def _tables_block(tables: list[dict] | None) -> str:
     """Render the table-of-tables awareness block (Task 6).
 
     `tables` is the list from the slim sidecar JSON

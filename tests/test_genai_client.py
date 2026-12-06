@@ -37,24 +37,23 @@ class FakeSession:
 
 def test_environment_keys_are_bound_to_the_provider_endpoint(monkeypatch):
     settings = {
-        "LLM_PROVIDER": "deepseek",
-        "GENERAL_COMPUTE_BASE_URL": "https://ci.invalid/v1",
-        "GENERAL_COMPUTE_API_KEYS": "compute-fixture",
+        "LLM_PROVIDER": "openai",
+        "ANTHROPIC_API_KEY": "anthropic-fixture",
     }
     with patch.dict(os.environ, settings, clear=True):
         assert genai_client.RotatingOpenAIClient().api_keys == []
-        with patch.dict(os.environ, {"DEEPSEEK_API_KEY": "deepseek-fixture"}):
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "openai-fixture"}):
             manager = genai_client.RotatingOpenAIClient()
 
     session = FakeSession([FakeResponse(payload={"choices": [{"message": {"content": "ok"}}]})])
     monkeypatch.setattr(genai_client, "openai_rotating_client", manager)
     monkeypatch.setattr(genai_client, "_get_http_session", lambda: session)
     with patch.dict(os.environ, {"LLM_PROVIDER": "openai"}, clear=True):
-        genai_client.generate_content_with_retry("minimax-m2.7", "prompt", retries=1)
+        genai_client.generate_content_with_retry("gpt-4o", "prompt", retries=1)
 
     url, kwargs = session.calls[0]
-    assert url == "https://api.deepseek.com/v1/chat/completions"
-    assert kwargs["headers"]["Authorization"] == "Bearer deepseek-fixture"
+    assert url == "https://api.openai.com/v1/chat/completions"
+    assert kwargs["headers"]["Authorization"] == "Bearer openai-fixture"
 
 
 def test_paper_agent_help_works_with_invalid_llm_base_url():
@@ -78,14 +77,15 @@ def _configure(monkeypatch, session, *, retries="4"):
         "AEROLINK_MODEL",
         "AEROLINK_LONG_CONTEXT_MODEL",
         "LLM_API_KEYS",
+        "LLM_API_KEY",
         "LLM_BASE_URL",
         "LLM_MODEL",
         "LLM_LONG_CONTEXT_MODEL",
     ):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("GENERAL_COMPUTE_API_KEYS", "key-a,key-b")
+    monkeypatch.setenv("LLM_API_KEYS", "key-a,key-b")
     monkeypatch.setenv(
-        "GENERAL_COMPUTE_BASE_URL",
+        "LLM_BASE_URL",
         "https://llm.invalid/v1/chat/completions",
     )
     monkeypatch.setenv("GENERAL_COMPUTE_MAX_RETRIES", retries)

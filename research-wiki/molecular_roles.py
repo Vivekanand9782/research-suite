@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
-from typing import Any, Mapping
 
 
 MOLECULAR_ROLES = (
@@ -45,38 +43,6 @@ ROLE_DEFINITIONS = {
     ),
 }
 
-_ROLE_OVERRIDES: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r"^(?:at|ta|os|hv|bd)?mft(?:1|2)?(?:[-_]?[a-z0-9]+)?$|^taphs1$", re.I),
-        "signaling_regulator",
-    ),
-    (
-        re.compile(r"^(?:della(?:proteins?)?|gai|rga|rgl[123]|slr1)$", re.I),
-        "transcriptional_coregulator",
-    ),
-)
-
-
-@dataclass(frozen=True)
-class MolecularRoleValidation:
-    valid: bool
-    normalized_role: str
-    errors: tuple[str, ...] = ()
-    warnings: tuple[str, ...] = ()
-
-
-def enforced_role(entity: str, proposed_role: Any = None) -> str:
-    raw = str(entity or "").strip()
-    compact = re.sub(r"[^a-z0-9]+", "", raw.lower())
-    for pattern, role in _ROLE_OVERRIDES:
-        if pattern.fullmatch(raw) or pattern.fullmatch(compact):
-            return role
-    proposed = str(proposed_role or "").strip()
-    if proposed in MOLECULAR_ROLES:
-        return proposed
-    return "locus_or_uncharacterized_protein"
-
-
 def ontology_prompt_block() -> str:
     definitions = "\n".join(
         f"- {role}: {ROLE_DEFINITIONS[role]}" for role in MOLECULAR_ROLES
@@ -94,52 +60,6 @@ def ontology_prompt_block() -> str:
         "Entities, append the molecular-role token and evidence directness to "
         "each gene/protein description. Use locus_or_uncharacterized_protein "
         "when the source does not establish a molecular role."
-    )
-
-
-def validate_role_record(
-    record: Mapping[str, Any],
-    *,
-    source_text: str | None = None,
-) -> MolecularRoleValidation:
-    entity = str(record.get("text") or record.get("entity") or "").strip()
-    proposed = str(record.get("molecular_role") or "").strip()
-    normalized = enforced_role(entity, proposed)
-    errors: list[str] = []
-    warnings: list[str] = []
-
-    if not entity:
-        errors.append("entity/text is required")
-    if proposed not in MOLECULAR_ROLES:
-        errors.append(f"molecular_role must be one of {MOLECULAR_ROLES}")
-    if proposed and normalized != proposed:
-        errors.append(
-            f"{entity or 'entity'} cannot be classified as {proposed}; enforced role is {normalized}"
-        )
-
-    quote = str(record.get("role_evidence_quote") or "").strip()
-    directness = str(record.get("evidence_directness") or "").strip()
-    if directness not in EVIDENCE_DIRECTNESS:
-        errors.append(f"evidence_directness must be one of {EVIDENCE_DIRECTNESS}")
-    if not quote:
-        warnings.append("role_evidence_quote is missing")
-    elif source_text is not None:
-        normalized_quote = re.sub(r"\s+", " ", quote).strip()
-        normalized_source = re.sub(r"\s+", " ", source_text)
-        if normalized_quote not in normalized_source:
-            errors.append("role_evidence_quote was not found in source text")
-
-    if normalized == "sequence_specific_transcription_factor" and directness in {
-        "indirect", "review_summary", "unclear", ""
-    }:
-        warnings.append(
-            "strict TF classification lacks direct sequence-specific DNA-binding evidence"
-        )
-    return MolecularRoleValidation(
-        valid=not errors,
-        normalized_role=normalized,
-        errors=tuple(errors),
-        warnings=tuple(warnings),
     )
 
 
@@ -164,10 +84,7 @@ def find_role_contradictions(summary: str) -> list[str]:
 __all__ = [
     "EVIDENCE_DIRECTNESS",
     "MOLECULAR_ROLES",
-    "MolecularRoleValidation",
     "ROLE_DEFINITIONS",
-    "enforced_role",
     "find_role_contradictions",
     "ontology_prompt_block",
-    "validate_role_record",
 ]

@@ -48,29 +48,17 @@ except ImportError:
 GENERAL_COMPUTE_BASE_URL = (
     llm_config.get_base_url()
     if llm_config is not None
-    else os.environ.get(
-        "AEROLINK_BASE_URL",
-        os.environ.get(
-            "HCN_SEC_BASE_URL",
-            os.environ.get("GENERAL_COMPUTE_BASE_URL", "https://api.generalcompute.com/v1"),
-        ),
-    )
+    else os.environ.get("LLM_BASE_URL", "")
 )
 GENERAL_COMPUTE_MODEL = (
     llm_config.get_model()
     if llm_config is not None
-    else os.environ.get(
-        "AEROLINK_MODEL",
-        os.environ.get("HCN_SEC_MODEL", os.environ.get("GENERAL_COMPUTE_MODEL", "minimax-m2.7")),
-    )
+    else os.environ.get("LLM_MODEL", "gpt-4o")
 )
 GENERAL_COMPUTE_LONG_CONTEXT_MODEL = (
     llm_config.get_long_context_model()
     if llm_config is not None
-    else os.environ.get(
-        "AEROLINK_LONG_CONTEXT_MODEL",
-        os.environ.get("GENERAL_COMPUTE_LONG_CONTEXT_MODEL", "claude-opus-5-thinking"),
-    )
+    else os.environ.get("LLM_LONG_CONTEXT_MODEL", GENERAL_COMPUTE_MODEL)
 )
 
 AI_MODEL = GENERAL_COMPUTE_MODEL
@@ -111,7 +99,6 @@ _openalex_keys_raw        = os.environ.get("OPENALEX_API_KEYS", "") or os.enviro
 OPENALEX_API_KEYS         = [k.strip() for k in _openalex_keys_raw.split(",") if k.strip()]
 OPENALEX_API_KEY          = OPENALEX_API_KEYS[0] if OPENALEX_API_KEYS else ""
 NCBI_API_KEY              = os.environ.get("NCBI_API_KEY", "")
-ELSEVIER_API_KEY          = os.environ.get("ELSEVIER_API_KEY", "")
 SPRINGER_API_KEY          = os.environ.get("SPRINGER_API_KEY", "")
 CORE_API_KEY              = os.environ.get("CORE_API_KEY", "")
 # CORE_API_KEYS (comma-separated) for round-robin rotation across multiple keys.
@@ -199,9 +186,6 @@ INCITEFUL_BASE_URL       = os.environ.get(
     "INCITEFUL_BASE_URL",
     "https://graph.incitefulmed.com/openalex",
 )
-INCITEFUL_ENABLED        = os.environ.get("INCITEFUL_ENABLED", "true").lower() in (
-    "1", "true", "yes", "on",
-)
 INCITEFUL_PRUNE          = int(os.environ.get("INCITEFUL_PRUNE", "10000"))
 INCITEFUL_TIMEOUT        = float(os.environ.get("INCITEFUL_TIMEOUT", "60"))
 INCITEFUL_MAX_CONCURRENCY = int(os.environ.get("INCITEFUL_MAX_CONCURRENCY", "8"))
@@ -272,9 +256,6 @@ GENERAL_COMPUTE_MAX_OUTPUT_TOKENS = min(
 GENERAL_COMPUTE_MAX_TPM_PER_KEY = max(
     1, int(os.environ.get("GENERAL_COMPUTE_MAX_TPM_PER_KEY", "186000"))
 )
-GENERAL_COMPUTE_MAX_RPM_PER_KEY = max(
-    1, int(os.environ.get("GENERAL_COMPUTE_MAX_RPM_PER_KEY", "470"))
-)
 # HCN SEC request-count budget per window across keys.
 GENERAL_COMPUTE_MAX_REQ_PER_WINDOW = max(
     1, int(os.environ.get("GENERAL_COMPUTE_MAX_REQ_PER_WINDOW", "9300"))
@@ -303,19 +284,8 @@ if os.environ.get("PAPER_AGENT_ENABLE_TRACING", "false").lower() in (
 # Mirror overrides (BIBLIO_ANNAS_MIRRORS, BIBLIO_LIBGEN_MIRRORS,
 # BIBLIO_SCIHUB_MIRRORS, BIBLIO_ZLIB_MIRRORS, BIBLIO_IPFS_GATEWAYS) are read
 # by the node process itself and inherited from this environment.
-BIBLIO_ENABLED = os.environ.get("BIBLIO_ENABLED", "true").strip().lower() in (
-    "1", "true", "yes", "on",
-)
-BIBLIO_SERVER_PATH = os.environ.get(
-    "BIBLIO_SERVER_PATH", str(WORKSPACE_ROOT / "biblio-mcp" / "dist" / "index.js")
-)
-BIBLIO_NODE_BIN = os.environ.get("BIBLIO_NODE_BIN", "node")
-try:
-    BIBLIO_TIMEOUT_SECONDS = max(
-        1, int(os.environ.get("BIBLIO_TIMEOUT_SECONDS", "90"))
-    )
-except ValueError:
-    BIBLIO_TIMEOUT_SECONDS = 90
+# BIBLIO_ENABLED / BIBLIO_SERVER_PATH / BIBLIO_NODE_BIN / BIBLIO_TIMEOUT_SECONDS
+# are read directly from the environment by biblio_adapter.py.
 
 # --- Central Shared Download Settings ---
 SHARED_PDF_DIR = os.environ.get(

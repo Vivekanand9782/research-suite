@@ -27,7 +27,6 @@ def agent_env(tmp_path, monkeypatch):
     monkeypatch.setattr(wiki_tools, "wiki_stats", lambda: {"pages": {}})
     hits = [{"path": "sources/sample.md", "title": "Sample", "snippet": EVIDENCE}]
     monkeypatch.setattr(wiki_tools, "wiki_search", lambda *a, **kw: hits)
-    monkeypatch.setitem(wiki_tools.TOOLS["wiki_search"], "fn", lambda *a, **kw: hits)
     return tmp_path
 
 
