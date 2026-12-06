@@ -37,7 +37,7 @@ SHARED_PDF_DIR=../data
 
 ## 2. Core CLI Commands
 
-### 🌟 1. End-to-End Discovery, Ranking & Download (`pipeline` / `scrape-hybrid`)
+### 🌟 1. End-to-End Discovery, Ranking & Download (`scrape-hybrid`)
 
 Runs the precision-first 2-stage discovery workflow:
 1. **Scope Contract → Validated Queries → Federated Search**: Creates a structured mandatory-facet/exclusion contract, accepts strict JSON query output only, and records matched-query/provider/rank provenance through deduplication. One repair attempt is allowed; otherwise a literal user-scope fallback is validated before any provider call.
@@ -49,7 +49,7 @@ Runs the precision-first 2-stage discovery workflow:
 
 ```bash
 # Full end-to-end pipeline
-python3 src/main.py pipeline "TaMFT wheat seed dormancy" --output-dir data/tamft_run
+python3 src/main.py scrape-hybrid "TaMFT wheat seed dormancy" --output-dir data/tamft_run
 
 # Discovery and ranking only (skips PDF downloading)
 python3 src/main.py scrape-hybrid "TaMFT wheat seed dormancy" --output-dir data/tamft_run --rank-only
@@ -75,23 +75,17 @@ For internal-only threshold calibration, point `HYBRID_PRECISION_LABELS_PATH` at
 
 ---
 
-### 🌟 2. Citation Network Recommendation (`recommend`)
+### 🌟 2. Seed-Based Citation Network Discovery (`scrape-inciteful`)
 
-Expands a set of known seed papers or a `.bib` file through dual pathways: Inciteful co-citation graphs and Semantic Scholar recommendation APIs, filtered against dynamically extracted domain keywords.
-
+Expands BibTeX seed papers through Inciteful's citation graph and writes ranked candidates to `inciteful_review.md` for manual review.
 ```bash
-
-# From a markdown list of papers
-python3 src/main.py recommend seeds.md --output-dir data/recs
-
-# From a BibTeX file
-python3 src/main.py recommend references.bib --output-dir data/recs --limit 40
+python3 src/main.py scrape-inciteful references.bib --output-dir data/recs --num-related 40
 ```
 
 #### Key Options:
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--limit N` | Maximum recommendations to fetch per seed | `30` |
+| `--num-related N` | Related papers to fetch per seed | `50` |
 | `--workers N` | Number of concurrent network workers | `10` |
 
 ---
@@ -102,17 +96,17 @@ Takes a Markdown file with partial paper details (e.g. titles only or missing ab
 
 ```bash
 # Enrich in-place (overwriting with complete metadata)
-python3 src/main.py enrich candidates.md candidates.md --overwrite
+python3 src/main.py enrich candidates.md --output candidates.md
 
 # Enrich to a new file
-python3 src/main.py enrich partial_list.md enriched_list.md --workers 12
+python3 src/main.py enrich partial_list.md --output enriched_list.md --workers 12
 ```
 
 #### Key Options:
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `-o, --output FILE` | Target output markdown file | Same as input |
-| `--workers N` | Number of parallel enrichment worker threads | `8` |
+| `-o, --output FILE` | Target output markdown file | `<input-stem>_enriched.md` in the current directory |
+| `--workers N` | Number of parallel enrichment worker threads | `10` |
 | `--overwrite` | Overwrite destination file if it already exists | `false` |
 | `--skip-abstract` | Only fetch bibliographic metadata, skipping abstract lookup | `false` |
 
@@ -130,26 +124,13 @@ python3 src/main.py download enriched_papers.md --output-dir ../data
 #### Key Options:
 | Flag | Description | Default |
 | :--- | :--- | :--- |
-| `--output-dir DIR` | Destination directory for downloaded `.pdf` files | `../data` |
-| `--max-workers N` | Number of concurrent download workers | `4` |
-| `--retries N` | Maximum download retry attempts per paper | `2` |
+| `--output-dir DIR` | Destination directory for downloaded `.pdf` files | `SHARED_PDF_DIR` |
+| `--workers N` | Number of concurrent download workers | `10` |
+| `--download-only` | Save PDFs without ingesting them into Research Wiki | `false` |
 
 ---
 
-### 🌟 5. Ensemble AI Filtering (`filter`)
-
-Evaluates candidate papers using a calibrated 3-signal ensemble:
-- **LLM Semantic Relevance (45%)**
-- **Local SPECTER2 / MiniLM Vector Embeddings (35%)**
-- **Domain Keywords (20%)**
-
-```bash
-python3 src/main.py filter original_seeds.md candidate_recs.md filtered_output.md
-```
-
----
-
-### 🌟 6. ASTA Science Agents & Feynman Synthesis
+### 🌟 5. ASTA Science Agents & Feynman Synthesis
 
 Generate structured literature synthesis matrices, comparative tables, and contradictory evidence analyses:
 
@@ -166,12 +147,11 @@ python3 src/main.py feynman "transgene-free CRISPR delivery methods in plants" -
 
 ---
 
-### 🌟 7. Convert Markdown Lists to BibTeX (`bib`)
+### 🌟 6. Generate Seed Bibliographies (`generate-seeds`)
 
-Exports all paper entries in a markdown file to a standard `.bib` bibliography:
-
+Creates positive and negative seed files from ranked paper lists:
 ```bash
-python3 src/main.py bib candidates_ranked.md -o references.bib
+python3 src/main.py generate-seeds candidates_ranked.md --output-dir data/seeds
 ```
 
 ---

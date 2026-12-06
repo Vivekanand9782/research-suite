@@ -48,6 +48,25 @@ def _precision_result(*, pdf_link=None):
 MAIN_PATH = Path(__file__).resolve().parents[1] / "src" / "main.py"
 
 
+def test_enrich_forwards_documented_options(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        paper_main.enricher, "run_enrichment",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+    monkeypatch.setattr(sys, "argv", [
+        str(MAIN_PATH), "enrich", "input.bib", "-o", "enriched.md",
+        "--workers", "2", "--email", "test@example.org", "--overwrite", "--skip-abstract",
+    ])
+
+    paper_main.main()
+
+    assert calls == [
+        (("input.bib", "enriched.md", "test@example.org"),
+         {"max_workers": 2, "overwrite": True, "skip_abstract": True})
+    ]
+
+
 def test_asta_help_includes_output_option():
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
