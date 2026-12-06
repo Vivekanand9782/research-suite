@@ -47,13 +47,11 @@ def _pdf_bytes():
 def test_active_cascade_is_open_only_and_shadow_shims_cannot_network(
     monkeypatch, tmp_path
 ):
-    # Sci-Hub is the only shadow library resolver wired into the cascade
-    # (sci-hub.ren is the best live mirror; others require browser rendering).
+    # The active downloader is legal/open-only: no shadow-library resolver is
+    # wired into the cascade.
     impl = paper_parser._download_pdf_impl
     source = inspect.getsource(impl)
-    assert "_try_scihub" in source
-    # SciNet, LibGen, Anna's Archive resolvers are defined but NOT in the
-    # cascade because their mirrors are dead or require browser rendering.
+    assert "_try_scihub" not in source
     assert "_try_scinet" not in source
     assert "_try_libgen" not in source
     assert "_try_annas_archive" not in source
@@ -62,10 +60,13 @@ def test_active_cascade_is_open_only_and_shadow_shims_cannot_network(
         raise AssertionError("shadow compatibility helper attempted network/browser I/O")
 
     monkeypatch.setattr(paper_parser, "_get_session", forbidden)
+    monkeypatch.setattr(paper_parser, "_safe_get", forbidden)
+    monkeypatch.setattr(paper_parser, "_download_with_headers", forbidden)
     monkeypatch.setattr(paper_parser, "_download_with_playwright", forbidden)
     monkeypatch.setattr(paper_parser.urllib.request, "urlopen", forbidden)
 
-    # The active Sci-Hub resolver must fail cleanly when network is blocked
+    # _try_scihub survives only as an inert, fail-closed compatibility shim:
+    # it must report not-found without touching the network.
     ok, reason = paper_parser._try_scihub(
         "10.1000/example", str(tmp_path / "paper.pdf")
     )
@@ -75,7 +76,7 @@ def test_active_cascade_is_open_only_and_shadow_shims_cannot_network(
     ncbi_source = inspect.getsource(paper_parser.fetch_pdf_from_ncbi)
     assert "page.pdf" not in ncbi_source
     assert "HTML rendered" not in ncbi_source
-    # Mirror tuples populated with live URLs (not empty shims)
+    # Mirror tuples retained as inert historical data (not empty).
     assert len(paper_parser.SCIHUB_MIRRORS) > 0
     assert len(paper_parser.SCINET_MIRRORS) > 0
     assert len(paper_parser.ANNAS_ARCHIVE_MIRRORS) > 0
