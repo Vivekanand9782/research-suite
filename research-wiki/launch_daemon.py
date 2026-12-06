@@ -11,13 +11,13 @@ and logs to driver.daemon.log.
 import os
 import sys
 import time
+from pathlib import Path
 
-HERE = "/Users/vivekanandsirohi/Desktop/antigravity/research-wiki"
+from launcher_env import build_driver_env
 
-env = os.environ.copy()
-if "HCNSEC_KEYS" not in env:
-    # Read from environment or local .env if configured
-    env["HCNSEC_KEYS"] = os.environ.get("HCNSEC_KEYS", "")
+HERE = Path(__file__).resolve().parent
+
+env = build_driver_env(HERE)
 
 pid1 = os.fork()
 if pid1 > 0:

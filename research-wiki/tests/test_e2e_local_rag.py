@@ -194,7 +194,7 @@ def populate_schema_v3_doc(conn: sqlite3.Connection, relative_path: str, title: 
 
 
 @pytest.fixture
-def isolated_rag_env(tmp_path: Path):
+def isolated_rag_env(tmp_path: Path, requires_passage_sqlite):
     """Sets up an isolated, hermetic project workspace with realistic markdown papers."""
     project_root = tmp_path / "rag_workspace"
     project_root.mkdir(parents=True)
@@ -786,6 +786,7 @@ class TestTier2BoundaryCornerCases:
 
     # --- R1 Boundary Cases (F1) ---
 
+    @pytest.mark.usefixtures("requires_passage_sqlite")
     def test_t2_r1_empty_corpus_directory(self, tmp_path):
         """R1 Boundary: Verify syncing on an empty raw papers folder initializes cleanly without errors."""
         empty_db = tmp_path / "empty.sqlite3"

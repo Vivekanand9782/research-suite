@@ -17,6 +17,7 @@ fastmcp>=2.0.0
 mcp>=1.0.0
 
 # Testing & Quality
+matplotlib>=3.10.9
 pytest>=8.0.0
 pytest-subtests>=0.11.0
 pytest-cov>=4.0.0

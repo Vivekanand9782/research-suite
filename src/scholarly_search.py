@@ -116,8 +116,9 @@ def _throttle_openalex(key: str | None = None) -> None:
         time.sleep(sleep_for)
 
 
-def _headers() -> dict[str, str]:
-    email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
+def _headers(email: str | None = None) -> dict[str, str]:
+    if email is None:
+        email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
     identity = f"; mailto:{email}" if email else ""
     return {
         "User-Agent": f"PaperAgent/1.0 (scholarly literature discovery{identity})",
@@ -155,7 +156,7 @@ def _request_json(
             response = _session().get(
                 url,
                 params=request_params,
-                headers=_headers(),
+                headers=_headers(request_params.get("mailto")),
                 timeout=30,
             )
             last_response = response
@@ -245,7 +246,9 @@ def _openalex_targeted_search_enabled() -> bool:
     return bool(getattr(config, "OPENALEX_TARGETED_SEARCH_ENABLED", True))
 
 
-def search_openalex(query: str, max_results: int = 50) -> list[dict[str, Any]]:
+def search_openalex(
+    query: str, max_results: int = 50, *, email: str | None = None
+) -> list[dict[str, Any]]:
     """Search OpenAlex using two-tier targeted and broad retrieval.
 
     Tier 1 executes a high-precision `title_and_abstract.search` filter query.
@@ -260,7 +263,8 @@ def search_openalex(query: str, max_results: int = 50) -> list[dict[str, Any]]:
         "id,doi,title,display_name,publication_year,authorships,"
         "primary_location,best_oa_location,abstract_inverted_index,cited_by_count"
     )
-    email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
+    if email is None:
+        email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
     per_page = min(200, max(max_results, 20))
 
     records: list[dict[str, Any]] = []
@@ -374,14 +378,17 @@ def _crossref_record(item: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def search_crossref(query: str, max_results: int = 50) -> list[dict[str, Any]]:
+def search_crossref(
+    query: str, max_results: int = 50, *, email: str | None = None
+) -> list[dict[str, Any]]:
     if not query.strip() or max_results <= 0:
         return []
     params: dict[str, Any] = {
         "query.bibliographic": query,
         "rows": min(100, max_results),
     }
-    email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
+    if email is None:
+        email = os.environ.get("DEFAULT_EMAIL") or getattr(config, "DEFAULT_EMAIL", "")
     if email:
         params["mailto"] = email
     payload = _request_json(_CROSSREF_URL, params, openalex=False)
@@ -409,13 +416,16 @@ def _dedup_key(record: dict[str, Any]) -> str:
     return "empty:"
 
 
-def search_scholarly(query: str, max_results: int = 50) -> list[dict[str, Any]]:
+def search_scholarly(
+    query: str, max_results: int = 50, *, email: str | None = None
+) -> list[dict[str, Any]]:
     """Search OpenAlex (targeted + broad), filling from Crossref when primary results are sparse."""
-    primary = search_openalex(query, max_results=max_results)
+    contact_options = {"email": email} if email is not None else {}
+    primary = search_openalex(query, max_results=max_results, **contact_options)
     records = list(primary)
     minimum_primary = min(max_results, 15)
     if len(primary) < minimum_primary:
-        records.extend(search_crossref(query, max_results=max_results))
+        records.extend(search_crossref(query, max_results=max_results, **contact_options))
 
     merged: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -428,4 +438,3 @@ def search_scholarly(query: str, max_results: int = 50) -> list[dict[str, Any]]:
         if len(merged) >= max_results:
             break
     return merged
-
