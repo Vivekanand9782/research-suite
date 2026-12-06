@@ -91,6 +91,8 @@ def search_research_papers(
                     "externalIds": {"DOI": doi_str} if doi_str else {}
                 }
                 papers.append(paper)
+            if reachability is not None and isinstance(raw_results, list):
+                reachability.search_succeeded = True
             logger.info(f"[TinyFish Search] Retrieved {len(papers)} papers for query: '{query}' (Page {page})")
             return papers
         else:
