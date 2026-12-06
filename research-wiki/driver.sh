@@ -34,7 +34,11 @@ render_new() {
 remaining_count() {
     python3 -c "
 import json, os
-wl=json.load(open('agent_worklist.json'))
+try:
+    with open('agent_worklist.json') as worklist:
+        wl=json.load(worklist)
+except FileNotFoundError:
+    raise SystemExit(f'Error: missing agent_worklist.json (expected in {os.getcwd()})')
 seen=set()
 if os.path.exists('agent_deep_summary_state.json'):
     s=json.load(open('agent_deep_summary_state.json'))
@@ -58,8 +62,14 @@ print(n)
 log "=== driver started: wave=$WAVE conc=$CONC max_waves=$MAX_WAVES ==="
 
 wave=0
+remaining=$(remaining_count)
+if [[ "${DETACHED_DRIVER_STARTUP:-}" == 1 ]]; then
+    # A NUL marks successful startup; redirecting stderr then closes the startup pipe.
+    printf '\0' >&2
+    exec 2>&1
+    unset DETACHED_DRIVER_STARTUP
+fi
 while true; do
-    remaining=$(remaining_count)
     if [[ "$remaining" -le 0 ]]; then
         log "Queue drained. Final render..."
         python3 ingest_agent.py render --pending 2>&1 | tail -15 >> driver.log || true
@@ -112,6 +122,7 @@ json.dump(s, open(p,'w'), indent=2)
 
     wave=$((wave+1))
     sleep 5
+    remaining=$(remaining_count)
 done
 
 log "Final render pass..."
