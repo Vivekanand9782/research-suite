@@ -4,6 +4,12 @@
 ### Removed
 - **Shadow-library download cascade (supersedes the historical entries retained below):** The active downloader is now legal/open-only and no longer contains or calls Sci-Hub, SciNet, LibGen, or Anna's Archive network paths. Their names remain only as inert, fail-closed compatibility shims. Older mirror/cascade notes below are preserved solely as project history and are not current configuration or operating guidance.
 
+### Fixed
+- **Enforced the open-only download policy in code:** `_try_scihub` was still wired into `_download_pdf_impl` with a live network implementation, contradicting the removal documented above. It is now unwired and converted into an inert, fail-closed compatibility shim.
+- **Restored the severed Firecrawl landing-page helper:** `proxy_managers._fetch_landing_html_with_firecrawl` had lost its scrape loop body and silently returned `(None, None)` / `None`. The implementation is restored inside the helper.
+- **DOI prefix stripping in the enricher:** `fetch_by_doi` / `fetch_abstract_openalex` used `str.lstrip()` (a character-set strip) to remove resolver prefixes, corrupting `dx.doi.org` DOIs. They now use `_strip_doi_prefix()`.
+- **Key-manager rotation:** `OpenAlexKeyManager.rotate()` / `FirecrawlManager.rotate()` double-advanced the round-robin cursor that `get_key()` already advances, skipping healthy keys after a 401/403/429. `rotate()` is now a no-op, matching `ScraperAPIManager`/`BrightDataManager`.
+
 ### Added
 - **Direct Reference Scraping**: Both `scrape-inciteful` and `scrape-hybrid` now fetch the seed paper's direct references (`citing[]` — papers the seed cites) from Inciteful in addition to the existing Adamic-Adar similar-papers query. This ensures no closely related background literature is missed during collection.
   - New API function `fetch_direct_citations()` in `inciteful_api.py` with batched metadata resolution.
