@@ -67,6 +67,22 @@ def test_enrich_forwards_documented_options(monkeypatch):
     ]
 
 
+def test_enrich_doi_lists_use_distinct_default_output_names(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(paper_main.config, "PAPER_AGENT_ROOT", tmp_path)
+    monkeypatch.setenv("PAPER_AGENT_OPENALEX_BATCH_ENRICH", "false")
+    monkeypatch.setattr(paper_main.enricher, "enrich_entry", lambda entry, *a, **kw: entry)
+
+    for name, doi in (("first.txt", "10.1000/first"), ("second.csv", "10.1000/second")):
+        Path(name).write_text(doi + "\n", encoding="utf-8")
+        monkeypatch.setattr(sys, "argv", [str(MAIN_PATH), "enrich", name])
+        paper_main.main()
+
+    assert "10.1000/first" in Path("first_enriched.md").read_text(encoding="utf-8")
+    assert "10.1000/second" in Path("second_enriched.md").read_text(encoding="utf-8")
+    assert not Path("doi_input_enriched.md").exists()
+
+
 def test_asta_help_includes_output_option():
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -848,4 +864,5 @@ def test_purged_subcommands_are_rejected(subcmd, monkeypatch):
     with pytest.raises(SystemExit) as exc_info:
         paper_main.main()
     assert exc_info.value.code == 2
+
 
