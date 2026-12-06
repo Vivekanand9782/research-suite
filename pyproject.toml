@@ -71,6 +71,9 @@ paper-agent = "src.main:main"
 "Repository" = "https://github.com/Vivekanand9782/paper-downloader"
 "Bug Tracker" = "https://github.com/Vivekanand9782/paper-downloader/issues"
 
+[tool.setuptools]
+py-modules = ["llm_config"]
+
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["src*"]
