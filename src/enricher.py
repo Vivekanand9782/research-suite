@@ -183,6 +183,8 @@ def _strip_doi_prefix(doi: str) -> str:
         "http://dx.doi.org/",
         "https://doi.org/",
         "http://doi.org/",
+        "dx.doi.org/",
+        "doi.org/",
     ):
         if lowered.startswith(prefix):
             return cleaned[len(prefix):].strip()
