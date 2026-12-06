@@ -605,7 +605,7 @@ def main():
         metavar="60-100",
         help="Auto-download relevance threshold (safe range 60-100; default: 80)",
     )
-    scrape_hybrid_parser.add_argument("--email", default=config.DEFAULT_EMAIL,
+    scrape_hybrid_parser.add_argument("--email", type=str.strip,
         help="Email for API politeness")
     scrape_hybrid_parser.add_argument("--rank-only", action="store_true",
         help="Stop after ranking; do not download PDFs.")
@@ -844,7 +844,10 @@ def main():
         print(f"\nInitial Keywords: {keywords}")
 
         # Run hybrid discovery
-        discovery = hybrid_discovery.HybridDiscovery(max_workers=args.workers)
+        contact_options = {"contact_email": args.email} if args.email else {}
+        discovery = hybrid_discovery.HybridDiscovery(
+            max_workers=args.workers, **contact_options
+        )
 
         ranked_papers, metadata = discovery.run_discovery(
             keywords,
@@ -960,7 +963,8 @@ def main():
                 print(f"PHASE 3: Downloading {len(final_papers)} Papers")
                 print("─" * 80)
                 download_result = paper_parser.run_download(
-                    final_list, args.output_dir, max_workers=args.workers, auto_ingest=False
+                    final_list, args.output_dir, max_workers=args.workers,
+                    auto_ingest=False, **contact_options,
                 )
                 if download_result is None:
                     raise RuntimeError("PDF acquisition did not produce a result")
