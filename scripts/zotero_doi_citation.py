@@ -2354,7 +2354,6 @@ def _crossref_find_doi_by_entry(bib_part: str, doc_year: Optional[str], timeout:
         if fams and _norm_surname(bib_part.split(",")[0].split("(")[0]) not in fams and not _surname_match(fams, bib_part.split(",")[0].split("(")[0]):
             continue
         if doc_year:
-            issued = _first_value((it.get("issued") or {}).get("date-parts"))
             issued_year = str((it.get("issued") or {}).get("date-parts", [[None]])[0][0] or "")
             if issued_year and issued_year != str(doc_year):
                 continue

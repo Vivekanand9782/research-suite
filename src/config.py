@@ -328,29 +328,6 @@ SOURCE_TITLES_WORKBOOK = Path(
     )
 )
 
-_source_titles_set = None
-
-def _load_source_titles():
-    global _source_titles_set
-    if _source_titles_set is not None:
-        return _source_titles_set
-    _source_titles_set = set()
-    xlsx_path = SOURCE_TITLES_WORKBOOK
-    if xlsx_path.exists():
-        try:
-            import pandas as pd
-            import re
-            df = pd.read_excel(xlsx_path)
-            if "Title" in df.columns:
-                for t in df["Title"].dropna():
-                    clean_t = re.sub(r'[^a-z0-9]+', '', str(t).lower())
-                    if clean_t:
-                        _source_titles_set.add(clean_t)
-            print(f"[*] Loaded {len(_source_titles_set)} unique titles from source_titles.xlsx to avoid duplicate downloads.")
-        except Exception as e:
-            print(f"  [!] Error loading source_titles.xlsx: {e}")
-    return _source_titles_set
-
 _dir_pdf_cache = {}  # target_dir -> (mtime, [(filename, fn_lower, fn_words), ...])
 
 
@@ -383,7 +360,7 @@ _source_workbook_cache = None  # (path, mtime_ns, records by stable key)
 def _source_workbook_records():
     """Read source workbook identities without trusting missing Local PDF paths."""
     global _source_workbook_cache
-    from paper_utils import normalize_doi, normalize_title, stable_paper_key
+    from paper_utils import stable_paper_key
 
     path = Path(SOURCE_TITLES_WORKBOOK).expanduser().resolve()
     try:
@@ -430,7 +407,7 @@ def check_existing_pdf(title, authors, year, pdf_dir=None, doi=None):
     import os
     import re
 
-    from paper_utils import normalize_doi, normalize_title, stable_paper_key
+    from paper_utils import normalize_doi, stable_paper_key
     import hashlib
 
     normalized_doi = normalize_doi(doi)

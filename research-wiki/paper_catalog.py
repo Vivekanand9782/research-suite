@@ -7,12 +7,11 @@ and journal provenance across all 4,225 indexed research papers.
 
 from __future__ import annotations
 
-import functools
 import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_DB_PATH = HERE / "raw" / "raw_passage_index.sqlite3"
