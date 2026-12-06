@@ -115,6 +115,34 @@ def test_firecrawl_landing_helper_prefers_redirected_metadata_url(monkeypatch):
     assert final_url == "https://publisher.example/articles/xyz"
 
 
+def test_firecrawl_landing_helper_rejects_upstream_error_status(monkeypatch):
+    """Firecrawl scraping a 403/500 page must return (None, None) so recovery runs."""
+    _arm_firecrawl(
+        monkeypatch,
+        ["key-a"],
+        [
+            _FakeResponse(
+                200,
+                {
+                    "success": True,
+                    "data": {
+                        "rawHtml": "<html><body>403 Forbidden</body></html>",
+                        "metadata": {
+                            "sourceURL": "https://doi.org/10.1000/xyz",
+                            "url": "https://publisher.example/articles/xyz",
+                            "statusCode": 403,
+                        },
+                    },
+                },
+            )
+        ],
+    )
+
+    assert proxy_managers._fetch_landing_html_with_firecrawl(
+        "https://doi.org/10.1000/xyz"
+    ) == (None, None)
+
+
 def test_firecrawl_landing_helper_rotates_after_auth_failure(monkeypatch):
     """A 401 must move on to the next key instead of retrying the bad one."""
     fake_post = _arm_firecrawl(

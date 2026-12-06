@@ -230,6 +230,9 @@ def _fetch_landing_html_with_firecrawl(url: str, timeout: int = 60) -> tuple[str
                 break
             d = data.get("data") or {}
             meta = d.get("metadata") or {}
+            page_status = meta.get("statusCode")
+            if isinstance(page_status, int) and page_status >= 400:
+                break
             raw_html = d.get("rawHtml") or d.get("html") or ""
             final_url = meta.get("url") or meta.get("sourceURL") or url
             if raw_html:
